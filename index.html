@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFD24C">
+<meta name="description" content="병아리 N빵 · 영수증 정산(com.chicksplit.app) 개인정보처리방침">
+<title>개인정보처리방침 · 병아리 N빵 · 영수증 정산</title>
+<style>
+  :root{
+    --cream:#FFFDF5;
+    --cream2:#FFF8E4;
+    --yellow:#FFD24C;
+    --yellow-soft:#FFF1C2;
+    --brown:#2C2620;
+    --sub:#6B5B45;
+    --line:#F1E3BF;
+    --white:#FFFFFF;
+    --radius:22px;
+    --shadow:0 6px 20px rgba(190,140,20,.10);
+  }
+  *{box-sizing:border-box;}
+  html{-webkit-text-size-adjust:100%;}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 420px at 90% -120px, #FFF3C4 0%, rgba(255,243,196,0) 70%),
+      linear-gradient(180deg, #FFF9E3 0%, var(--cream) 340px);
+    color:var(--brown);
+    font-family:"Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR","Malgun Gothic","맑은 고딕",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    font-size:16px;
+    line-height:1.75;
+    letter-spacing:-.01em;
+    word-break:keep-all;
+  }
+  .wrap{max-width:780px;margin:0 auto;padding:28px 18px 56px;}
+  .hero{
+    background:linear-gradient(135deg, var(--yellow) 0%, #FFE07D 100%);
+    border-radius:28px;
+    padding:26px 24px 24px;
+    box-shadow:var(--shadow);
+    position:relative;
+    overflow:hidden;
+  }
+  .hero::after{
+    content:"";
+    position:absolute;right:-40px;top:-50px;width:190px;height:190px;border-radius:50%;
+    background:rgba(255,255,255,.28);
+  }
+  .hero .badge{
+    display:inline-flex;align-items:center;gap:6px;
+    background:rgba(255,255,255,.75);
+    color:#7A5600;
+    font-size:13px;font-weight:700;
+    padding:5px 12px;border-radius:999px;
+    position:relative;z-index:1;
+  }
+  .hero h1{
+    margin:12px 0 4px;
+    font-size:27px;
+    line-height:1.3;
+    font-weight:900;
+    letter-spacing:-.03em;
+    position:relative;z-index:1;
+  }
+  .hero .app{
+    margin:0;
+    font-size:15px;font-weight:700;color:#4A3A1E;
+    position:relative;z-index:1;
+  }
+  .hero .meta{
+    display:flex;flex-wrap:wrap;gap:8px 14px;
+    margin-top:14px;font-size:13.5px;color:#5A4719;font-weight:600;
+    position:relative;z-index:1;
+  }
+  .hero .meta span{white-space:nowrap;}
+  .lead{
+    background:var(--white);
+    border:1.5px solid var(--line);
+    border-radius:var(--radius);
+    padding:18px 20px;
+    margin:18px 0 0;
+    box-shadow:var(--shadow);
+    font-size:15.5px;
+  }
+  .lead strong{color:#8A5A00;}
+  nav.toc{
+    background:var(--cream2);
+    border:1.5px solid var(--line);
+    border-radius:var(--radius);
+    padding:14px 18px;
+    margin:16px 0 0;
+  }
+  nav.toc b{display:block;font-size:13px;color:var(--sub);margin-bottom:6px;letter-spacing:.02em;}
+  nav.toc ol{
+    margin:0;padding-left:20px;
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));
+    gap:2px 18px;
+    font-size:14px;
+  }
+  nav.toc a{color:#6A4A00;text-decoration:none;font-weight:600;}
+  nav.toc a:hover{text-decoration:underline;}
+  section.card{
+    background:var(--white);
+    border:1.5px solid var(--line);
+    border-radius:var(--radius);
+    padding:22px 22px 18px;
+    margin:14px 0 0;
+    box-shadow:var(--shadow);
+    scroll-margin-top:14px;
+  }
+  section.card h2{
+    display:flex;align-items:flex-start;gap:10px;
+    margin:0 0 10px;
+    font-size:18.5px;
+    font-weight:900;
+    letter-spacing:-.02em;
+    line-height:1.4;
+  }
+  section.card h2 .num{
+    flex:0 0 auto;
+    display:inline-grid;place-items:center;
+    width:27px;height:27px;
+    border-radius:9px;
+    background:var(--yellow);
+    color:#3B2C09;
+    font-size:13.5px;font-weight:900;
+    margin-top:2px;
+  }
+  section.card p{margin:8px 0;}
+  section.card ul, section.card ol{margin:8px 0;padding-left:20px;}
+  section.card li{margin:5px 0;}
+  .note{
+    background:var(--yellow-soft);
+    border-radius:14px;
+    padding:12px 14px;
+    font-size:14.5px;
+    margin:10px 0 4px;
+  }
+  .note b{color:#7A5200;}
+  .pill-row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px;}
+  .pill{
+    display:inline-block;
+    background:var(--cream2);
+    border:1px solid var(--line);
+    border-radius:999px;
+    padding:5px 12px;
+    font-size:13.5px;font-weight:700;color:#5A4320;
+  }
+  a{color:#9A6400;text-underline-offset:3px;}
+  a.ext::after{content:" ↗";font-size:11px;}
+  .en{
+    background:var(--cream2);
+    border:1.5px solid var(--line);
+    border-radius:var(--radius);
+    padding:22px;
+    margin:14px 0 0;
+  }
+  .en h2{
+    margin:0 0 6px;font-size:19px;font-weight:900;letter-spacing:-.01em;
+    display:flex;align-items:center;gap:10px;
+  }
+  .en h2 .flag{
+    font-size:11.5px;font-weight:800;letter-spacing:.06em;
+    background:var(--brown);color:#FFF6D8;
+    padding:3px 9px;border-radius:999px;
+  }
+  .en p, .en li{font-size:14.5px;line-height:1.7;color:#41372A;}
+  .en ul{padding-left:20px;margin:8px 0;}
+  .en li{margin:5px 0;}
+  footer.foot{
+    text-align:center;
+    font-size:13px;color:var(--sub);
+    margin-top:22px;line-height:1.8;
+  }
+  footer.foot .chick{font-size:22px;display:block;margin-bottom:4px;}
+  @media (max-width:480px){
+    .wrap{padding:18px 12px 44px;}
+    .hero{padding:22px 18px 20px;border-radius:24px;}
+    .hero h1{font-size:23px;}
+    section.card{padding:18px 16px 14px;border-radius:20px;}
+    section.card h2{font-size:17px;}
+    .en{padding:18px 16px;border-radius:20px;}
+    .lead{padding:16px 16px;font-size:15px;}
+    body{font-size:15.5px;}
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+
+  <header class="hero">
+    <span class="badge">🐥 개인정보처리방침 · Privacy Policy</span>
+    <h1>병아리 N빵 · 영수증 정산<br>개인정보처리방침</h1>
+    <p class="app">앱 이름: 병아리 N빵 · 영수증 정산 &nbsp;|&nbsp; 패키지명: com.chicksplit.app</p>
+    <div class="meta">
+      <span>📅 시행일: 2026년 12월 18일</span>
+      <span>✉️ 문의: <a href="mailto:dlrtn104@gmail.com">dlrtn104@gmail.com</a></span>
+    </div>
+  </header>
+
+  <p class="lead">
+    <strong>병아리 N빵 · 영수증 정산</strong>(이하 “앱”)은 모임·여행 경비를 영수증 사진 한 장으로 간편하게
+    N빵 정산해 주는 <strong>오프라인 중심의 정산 앱</strong>입니다. 앱은 이용자가 입력한 모임·참여자·지출·영수증 사진을
+    개발자의 서버로 <strong>전송하거나 수집하지 않으며</strong>, 모든 데이터는 이용자의 기기 안에만 저장됩니다.
+    다만 무료 서비스 제공을 위해 포함된 <strong>Google AdMob 광고 SDK</strong>가 광고 제공을 위해 일부 정보를
+    처리할 수 있습니다. 이하에서 그 내용을 자세히 안내합니다.
+  </p>
+
+  <nav class="toc" aria-label="목차">
+    <b>목차</b>
+    <ol>
+      <li><a href="#s1">수집하지 않는 정보와 저장 위치</a></li>
+      <li><a href="#s2">카메라·사진첩 접근 및 영수증 OCR</a></li>
+      <li><a href="#s3">광고(Google AdMob) 및 제3자 서비스</a></li>
+      <li><a href="#s4">인터넷 연결 권한</a></li>
+      <li><a href="#s5">데이터 보관 및 삭제 방법</a></li>
+      <li><a href="#s6">이용자의 선택권(광고 ID 등)</a></li>
+      <li><a href="#s7">아동의 개인정보</a></li>
+      <li><a href="#s8">방침의 변경</a></li>
+      <li><a href="#s9">문의처</a></li>
+      <li><a href="#en">English Summary</a></li>
+    </ol>
+  </nav>
+
+  <section class="card" id="s1">
+    <h2><span class="num">1</span>수집하지 않는 정보와 저장 위치</h2>
+    <p>
+      앱이 만들어 내는 <strong>모든 모임·참여자·지출 내역·정산 결과·영수증 사진·메모</strong>는
+      이용자의 기기 내부 저장소(<code>localStorage</code>, 키 이름 <code>chickSplit.v1</code>)에만 저장됩니다.
+    </p>
+    <ul>
+      <li>개발자는 자체 서버를 운영하지 않으며, 이용자의 정산 데이터를 <strong>수집·전송·보관하지 않습니다.</strong></li>
+      <li>회원가입, 로그인, 이름·전화번호·이메일·주소 등 개인 식별 정보 입력 절차가 없습니다.</li>
+      <li>앱은 안드로이드 백업 기능을 끄고 배포됩니다(<code>allowBackup="false"</code>). 따라서 기기의 클라우드 백업을 통해 정산 데이터가 외부로 복사되지 않습니다.</li>
+      <li>정산표 이미지를 카카오톡 등으로 공유하는 것은 이용자가 직접 실행하는 동작이며, 공유 대상과 범위는 전적으로 이용자가 선택합니다.</li>
+    </ul>
+    <div class="note">
+      <b>핵심:</b> 앱의 기능 데이터는 100% 이용자의 기기 안에만 있으며, 개발자는 그 내용을 볼 수 없습니다.
+    </div>
+  </section>
+
+  <section class="card" id="s2">
+    <h2><span class="num">2</span>카메라·사진첩 접근 및 영수증 OCR</h2>
+    <p>
+      앱은 영수증을 등록할 때 <strong>카메라 촬영 또는 사진첩(갤러리) 선택</strong>을 통해 이용자가 고른 사진에만 접근합니다.
+      카메라·사진첩 접근은 다음 목적으로만 사용됩니다.
+    </p>
+    <ul>
+      <li><strong>영수증 OCR 자동 인식:</strong> 영수증 사진에서 상호·날짜·총액을 읽어 지출 입력칸을 자동으로 채웁니다.</li>
+      <li><strong>정산 보고서 첨부:</strong> 지출 항목에 영수증 사진을 첨부해 함께 보관하고, 정산표·공유 이미지에 표시합니다.</li>
+    </ul>
+    <p>
+      영수증 글자 인식(OCR)은 기기 안에서 동작하는 <strong>Google ML Kit 온디바이스 텍스트 인식</strong>으로 처리되며,
+      사진과 인식 결과는 외부 서버로 전송되지 않습니다. 앱은 이용자가 선택하지 않은 사진이나 다른 파일에는 접근하지 않습니다.
+    </p>
+    <p>
+      첨부한 영수증 사진은 기기 안에만 보관되며, 이용자가 지출 항목을 삭제하거나 앱 데이터를 지우면 함께 삭제됩니다.
+    </p>
+  </section>
+
+  <section class="card" id="s3">
+    <h2><span class="num">3</span>광고(Google AdMob) 및 제3자 서비스</h2>
+    <p>
+      앱은 무료로 제공되며, 운영 비용을 충당하기 위해 화면 하단에 <strong>Google AdMob</strong> 배너 광고를 표시합니다.
+      이를 위해 앱에는 Google AdMob 광고 SDK가 포함되어 있습니다.
+    </p>
+    <p>Google은 광고 제공·맞춤형 광고·성과 측정 등의 목적으로 아래 정보를 수집·처리할 수 있습니다.</p>
+    <ul>
+      <li><strong>광고 ID(AD_ID)</strong> 등 기기의 광고 식별자</li>
+      <li>기기 정보(모델, 운영체제 버전, 언어·지역 설정, 화면 크기 등)</li>
+      <li>앱 상호작용 정보(광고 노출·클릭 기록, 앱 실행·세션 정보, 대략적인 위치(IP 주소 기반) 등)</li>
+      <li>광고 성과 측정 및 부정 이용 방지를 위한 기술적 정보</li>
+    </ul>
+    <p>
+      위 정보는 Google의 개인정보처리방침과 광고 관련 정책에 따라 처리됩니다. 앱이 입력받은
+      모임·지출·영수증 사진 내용은 광고 SDK에 전달되지 않습니다.
+    </p>
+    <div class="pill-row">
+      <a class="pill ext" href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google 개인정보처리방침</a>
+      <a class="pill ext" href="https://support.google.com/admob/answer/9012903" target="_blank" rel="noopener">Google 광고 파트너 정보</a>
+      <a class="pill ext" href="https://myadcenter.google.com/" target="_blank" rel="noopener">내 광고 센터(맞춤 광고 설정)</a>
+    </div>
+    <p style="font-size:14px;color:var(--sub);margin-top:10px;">
+      Google LLC의 개인정보처리방침: <a class="ext" href="https://policies.google.com/privacy" target="_blank" rel="noopener">https://policies.google.com/privacy</a>
+    </p>
+  </section>
+
+  <section class="card" id="s4">
+    <h2><span class="num">4</span>인터넷 연결 권한</h2>
+    <p>
+      앱은 <strong>광고(AdMob)를 불러오기 위해서만</strong> 인터넷 권한(<code>INTERNET</code>)과
+      네트워크 상태 확인 권한(<code>ACCESS_NETWORK_STATE</code>)을 사용합니다.
+      모임 생성, 지출 입력, 영수증 OCR, 최소 송금 정산, 정산표 생성 등 앱의 모든 정산 기능은
+      인터넷 연결 없이 <strong>100% 오프라인</strong>으로 동작합니다.
+    </p>
+  </section>
+
+  <section class="card" id="s5">
+    <h2><span class="num">5</span>데이터 보관 및 삭제 방법</h2>
+    <ul>
+      <li>정산 데이터는 이용자의 기기 안에만 남으며, 이용자가 삭제할 때까지 보관됩니다.</li>
+      <li><strong>앱 내에서 삭제:</strong> 지출·참여자·모임을 삭제하면 해당 데이터와 첨부 사진이 즉시 기기에서 삭제됩니다.</li>
+      <li><strong>전체 삭제:</strong> 안드로이드 설정 → 애플리케이션 → 병아리 N빵 → 저장 공간 → <strong>데이터 삭제</strong>를 실행하거나 앱을 삭제하면 기기에 저장된 모든 앱 데이터가 완전히 삭제됩니다.</li>
+      <li>개발자는 별도로 보관 중인 이용자 데이터를 갖고 있지 않으므로, 별도의 삭제 요청 절차가 필요하지 않습니다.</li>
+      <li>광고 관련 정보 처리에 대한 문의·삭제 요청은 Google의 개인정보처리방침 및 광고 설정을 통해 진행할 수 있습니다.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="s6">
+    <h2><span class="num">6</span>이용자의 선택권(광고 ID 등)</h2>
+    <p>이용자는 기기 설정에서 광고 관련 선택을 직접 관리할 수 있습니다.</p>
+    <ul>
+      <li>안드로이드 설정 → Google → 광고 → <strong>광고 ID 재설정</strong> 또는 <strong>광고 ID 삭제</strong></li>
+      <li>같은 화면에서 <strong>맞춤 광고 선택 해제(광고 개인정보 보호)</strong> 설정</li>
+      <li>앱 내에서 언제든지 지출·모임·첨부 사진을 삭제하거나 앱을 삭제해 데이터를 지울 수 있습니다.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="s7">
+    <h2><span class="num">7</span>아동의 개인정보</h2>
+    <p>
+      앱은 만 14세 미만 아동을 주 대상으로 하지 않으며, 아동의 개인정보를 고의로 수집하지 않습니다.
+      보호자께서 아동이 앱을 사용하면서 개인정보 관련 우려가 있는 경우 아래 문의처로 연락해 주시면
+      확인 후 필요한 조치를 취하겠습니다.
+    </p>
+  </section>
+
+  <section class="card" id="s8">
+    <h2><span class="num">8</span>방침의 변경</h2>
+    <p>
+      이 개인정보처리방침은 법령·서비스 내용·광고 SDK 변경 등에 따라 개정될 수 있습니다.
+      내용이 변경되는 경우 이 페이지에 개정 내용과 <strong>시행일</strong>을 명시하여 게시하고,
+      중요한 변경 사항은 앱 업데이트 또는 본 페이지를 통해 안내드립니다.
+    </p>
+    <p>현재 시행일: <strong>2026년 12월 18일</strong></p>
+  </section>
+
+  <section class="card" id="s9">
+    <h2><span class="num">9</span>문의처</h2>
+    <p>
+      이 개인정보처리방침 또는 앱의 개인정보 처리에 관한 문의·불편 사항은 아래 이메일로 연락해 주세요.
+    </p>
+    <ul>
+      <li>앱: <strong>병아리 N빵 · 영수증 정산</strong> (패키지명 <code>com.chicksplit.app</code>)</li>
+      <li>이메일: <a href="mailto:dlrtn104@gmail.com">dlrtn104@gmail.com</a></li>
+      <li>시행일: 2026년 12월 18일</li>
+    </ul>
+  </section>
+
+  <section class="en" id="en" lang="en">
+    <h2>Privacy Policy <span class="flag">ENGLISH SUMMARY</span></h2>
+    <p><strong>App:</strong> 병아리 N빵 · 영수증 정산 (Chick Split · Receipt Settlement) &nbsp;|&nbsp; <strong>Package:</strong> com.chicksplit.app &nbsp;|&nbsp; <strong>Effective date:</strong> December 18, 2026</p>
+    <ul>
+      <li><strong>Local-only data.</strong> All groups, participants, expenses, settlement results, receipt photos and notes are stored only in the user's device (<code>localStorage</code>). The developer operates no server and does not collect, transmit, or store this data.</li>
+      <li><strong>Camera / photo access.</strong> Access to the camera or photo library is used solely to scan receipt photos for on-device OCR (Google ML Kit) and to attach receipts to settlement reports. Photos are processed on the device and are not sent to any server.</li>
+      <li><strong>No account.</strong> There is no sign-up or login, and no name, phone number, email address, or address is collected. Android cloud backup is disabled (<code>allowBackup="false"</code>).</li>
+      <li><strong>Advertising (Google AdMob).</strong> To keep the app free, it displays banner ads via Google AdMob. Google may collect and process the Advertising ID (AD_ID), device information, approximate location (IP-based), and app interaction data for ad serving, personalized advertising, and measurement, in accordance with Google's privacy policy: <a class="ext" href="https://policies.google.com/privacy" target="_blank" rel="noopener">https://policies.google.com/privacy</a>. App content (groups, expenses, receipt photos) is never shared with the ad SDK.</li>
+      <li><strong>Internet permission.</strong> Only used to load ads; all settlement features work 100% offline.</li>
+      <li><strong>Deleting your data.</strong> Delete items in the app, or clear app storage / uninstall the app from Android Settings to remove all locally stored data. Users can reset or delete their Advertising ID and opt out of personalized ads in Android Settings → Google → Ads.</li>
+      <li><strong>Children.</strong> The app is not directed at children under 14 and does not knowingly collect children's personal information.</li>
+      <li><strong>Contact:</strong> <a href="mailto:dlrtn104@gmail.com">dlrtn104@gmail.com</a></li>
+    </ul>
+  </section>
+
+  <footer class="foot">
+    <span class="chick">🐥</span>
+    병아리 N빵 · 영수증 정산 · 개인정보처리방침<br>
+    시행일 2026년 12월 18일 · 문의 dlrtn104@gmail.com
+  </footer>
+
+</main>
+</body>
+</html>
