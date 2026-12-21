@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFD24C">
+<meta name="description" content="병아리 캘린더(com.chickcal.app) 개인정보처리방침">
+<title>개인정보처리방침 · 병아리 캘린더</title>
+<style>
+  :root{
+    --cream:#FFFDF5;
+    --cream2:#FFF8E4;
+    --yellow:#FFD24C;
+    --yellow-soft:#FFF1C2;
+    --brown:#2C2620;
+    --sub:#6B5B45;
+    --line:#F1E3BF;
+    --white:#FFFFFF;
+    --radius:22px;
+    --shadow:0 6px 20px rgba(190,140,20,.10);
+  }
+  *{box-sizing:border-box;}
+  html{-webkit-text-size-adjust:100%;}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 420px at 90% -120px, #FFF3C4 0%, rgba(255,243,196,0) 70%),
+      linear-gradient(180deg, #FFF9E3 0%, var(--cream) 340px);
+    color:var(--brown);
+    font-family:"Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR","Malgun Gothic","맑은 고딕",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    font-size:16px;
+    line-height:1.75;
+    letter-spacing:-.01em;
+    word-break:keep-all;
+  }
+  .wrap{max-width:780px;margin:0 auto;padding:28px 18px 56px;}
+  .hero{
+    background:linear-gradient(135deg, var(--yellow) 0%, #FFE07D 100%);
+    border-radius:28px;
+    padding:26px 24px 24px;
+    box-shadow:var(--shadow);
+    position:relative;
+    overflow:hidden;
+  }
+  .hero::after{
+    content:"";
+    position:absolute;right:-40px;top:-50px;width:190px;height:190px;border-radius:50%;
+    background:rgba(255,255,255,.28);
+  }
+  .hero .badge{
+    display:inline-flex;align-items:center;gap:6px;
+    background:rgba(255,255,255,.75);
+    color:#7A5600;
+    font-size:13px;font-weight:700;
+    padding:5px 12px;border-radius:999px;
+    position:relative;z-index:1;
+  }
+  .hero h1{
+    margin:12px 0 4px;
+    font-size:27px;
+    line-height:1.3;
+    font-weight:900;
+    letter-spacing:-.03em;
+    position:relative;z-index:1;
+  }
+  .hero .app{
+    margin:0;
+    font-size:15px;font-weight:700;color:#4A3A1E;
+    position:relative;z-index:1;
+  }
+  .hero .meta{
+    display:flex;flex-wrap:wrap;gap:8px 14px;
+    margin-top:14px;font-size:13.5px;color:#5A4719;font-weight:600;
+    position:relative;z-index:1;
+  }
+  .hero .meta span{white-space:nowrap;}
+  .lead{
+    background:var(--white);
+    border:1.5px solid var(--line);
+    border-radius:var(--radius);
+    padding:18px 20px;
+    margin:18px 0 0;
+    box-shadow:var(--shadow);
+    font-size:15.5px;
+  }
+  .lead strong{color:#8A5A00;}
+  nav.toc{
+    background:var(--cream2);
+    border:1.5px solid var(--line);
+    border-radius:var(--radius);
+    padding:14px 18px;
+    margin:16px 0 0;
+  }
+  nav.toc b{display:block;font-size:13px;color:var(--sub);margin-bottom:6px;letter-spacing:.02em;}
+  nav.toc ol{
+    margin:0;padding-left:20px;
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));
+    gap:2px 18px;
+    font-size:14px;
+  }
+  nav.toc a{color:#6A4A00;text-decoration:none;font-weight:600;}
+  nav.toc a:hover{text-decoration:underline;}
+  section.card{
+    background:var(--white);
+    border:1.5px solid var(--line);
+    border-radius:var(--radius);
+    padding:22px 22px 18px;
+    margin:14px 0 0;
+    box-shadow:var(--shadow);
+    scroll-margin-top:14px;
+  }
+  section.card h2{
+    display:flex;align-items:flex-start;gap:10px;
+    margin:0 0 10px;
+    font-size:18.5px;
+    font-weight:900;
+    letter-spacing:-.02em;
+    line-height:1.4;
+  }
+  section.card h2 .num{
+    flex:0 0 auto;
+    display:inline-grid;place-items:center;
+    width:27px;height:27px;
+    border-radius:9px;
+    background:var(--yellow);
+    color:#3B2C09;
+    font-size:13.5px;font-weight:900;
+    margin-top:2px;
+  }
+  section.card p{margin:8px 0;}
+  section.card ul, section.card ol{margin:8px 0;padding-left:20px;}
+  section.card li{margin:5px 0;}
+  .note{
+    background:var(--yellow-soft);
+    border-radius:14px;
+    padding:12px 14px;
+    font-size:14.5px;
+    margin:10px 0 4px;
+  }
+  .note b{color:#7A5200;}
+  .pill-row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px;}
+  .pill{
+    display:inline-block;
+    background:var(--cream2);
+    border:1px solid var(--line);
+    border-radius:999px;
+    padding:5px 12px;
+    font-size:13.5px;font-weight:700;color:#5A4320;
+  }
+  a{color:#9A6400;text-underline-offset:3px;}
+  a.ext::after{content:" ↗";font-size:11px;}
+  .en{
+    background:var(--cream2);
+    border:1.5px solid var(--line);
+    border-radius:var(--radius);
+    padding:22px;
+    margin:14px 0 0;
+  }
+  .en h2{
+    margin:0 0 6px;font-size:19px;font-weight:900;letter-spacing:-.01em;
+    display:flex;align-items:center;gap:10px;
+  }
+  .en h2 .flag{
+    font-size:11.5px;font-weight:800;letter-spacing:.06em;
+    background:var(--brown);color:#FFF6D8;
+    padding:3px 9px;border-radius:999px;
+  }
+  .en p, .en li{font-size:14.5px;line-height:1.7;color:#41372A;}
+  .en ul{padding-left:20px;margin:8px 0;}
+  .en li{margin:5px 0;}
+  footer.foot{
+    text-align:center;
+    font-size:13px;color:var(--sub);
+    margin-top:22px;line-height:1.8;
+  }
+  footer.foot .chick{font-size:22px;display:block;margin-bottom:4px;}
+  @media (max-width:480px){
+    .wrap{padding:18px 12px 44px;}
+    .hero{padding:22px 18px 20px;border-radius:24px;}
+    .hero h1{font-size:23px;}
+    section.card{padding:18px 16px 14px;border-radius:20px;}
+    section.card h2{font-size:17px;}
+    .en{padding:18px 16px;border-radius:20px;}
+    .lead{padding:16px 16px;font-size:15px;}
+    body{font-size:15.5px;}
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+
+  <header class="hero">
+    <span class="badge">🐥 개인정보처리방침 · Privacy Policy</span>
+    <h1>병아리 캘린더<br>개인정보처리방침</h1>
+    <p class="app">앱 이름: 병아리 캘린더 &nbsp;|&nbsp; 패키지명: com.chickcal.app</p>
+    <div class="meta">
+      <span>📅 시행일: 2026년 12월 21일</span>
+      <span>✉️ 문의: <a href="mailto:dlrtn104@gmail.com">dlrtn104@gmail.com</a></span>
+    </div>
+  </header>
+
+  <p class="lead">
+    <strong>병아리 캘린더</strong>(이하 “앱”)는 달력·D-Day·할 일·일기장·가계부와 홈 화면 위젯을
+    한 곳에서 쓰는 <strong>기기 내 저장 중심의 캘린더 앱</strong>입니다. 앱에서 만든 일정·할 일·일기·가계부·메모·설정은
+    개발자의 서버로 <strong>전송하거나 수집하지 않으며</strong>, 모두 이용자의 기기 안에만 저장됩니다.
+    다만 무료 서비스 제공을 위해 포함된 <strong>Google AdMob 광고 SDK</strong>가 광고 제공을 위해 일부 정보를
+    처리할 수 있습니다. 이하에서 그 내용과 앱이 사용하는 권한을 자세히 안내합니다.
+  </p>
+
+  <nav class="toc" aria-label="목차">
+    <b>목차</b>
+    <ol>
+      <li><a href="#s1">수집하지 않는 정보와 저장 위치</a></li>
+      <li><a href="#s2">알림·기기 캘린더·지문 권한과 사용 목적</a></li>
+      <li><a href="#s3">OCR(글자 인식) 기능 없음 · 사진·파일 접근</a></li>
+      <li><a href="#s4">광고(Google AdMob) 및 제3자 서비스</a></li>
+      <li><a href="#s5">인터넷 연결 권한</a></li>
+      <li><a href="#s6">데이터 보관 및 삭제 방법</a></li>
+      <li><a href="#s7">이용자의 선택권(광고 ID 등)</a></li>
+      <li><a href="#s8">아동의 개인정보</a></li>
+      <li><a href="#s9">방침의 변경</a></li>
+      <li><a href="#s10">문의처</a></li>
+      <li><a href="#en">English Summary</a></li>
+    </ol>
+  </nav>
+
+  <section class="card" id="s1">
+    <h2><span class="num">1</span>수집하지 않는 정보와 저장 위치</h2>
+    <p>
+      앱이 만들어 내는 <strong>일정, D-Day, 할 일, 일기장, 가계부 내역, 메모, 스티커 배치, 글꼴·테마·배경 사진 설정</strong>은
+      이용자의 기기 내부 저장소에만 저장됩니다.
+    </p>
+    <ul>
+      <li><strong>앱 본문 데이터:</strong> 기기 내부 WebView의 <code>localStorage</code>(키 이름 <code>chickCal.v1</code>)에 저장됩니다.</li>
+      <li><strong>홈 화면 위젯 표시용 사본:</strong> 위젯 4종(오늘의 병아리·월간 미니 달력·오늘 날짜 카드·2주 미니 달력)에 내용을 보여 주기 위한 사본을 기기 내부 <code>SharedPreferences</code>(<code>chick_widget_data</code>)에 저장합니다. 이 사본도 기기 밖으로 나가지 않습니다.</li>
+      <li><strong>내 폰 글꼴:</strong> 이용자가 시스템 파일 선택기로 고른 글꼴 파일(.ttf/.otf)이나 기기에 적용된 글꼴은 앱 내부 저장소(<code>filesDir/userfonts/</code>)에만 복사되어 앱 화면 표시에만 쓰입니다.</li>
+      <li>개발자는 자체 서버를 운영하지 않으며, 이용자의 일정·일기·가계부 데이터를 <strong>수집·전송·보관하지 않습니다.</strong></li>
+      <li>회원가입, 로그인, 이름·전화번호·이메일·주소 등 개인 식별 정보 입력 절차가 없습니다.</li>
+      <li>앱은 안드로이드 백업 기능을 끄고 배포됩니다(<code>allowBackup="false"</code>). 따라서 기기의 클라우드 백업을 통해 앱 데이터가 외부로 복사되지 않습니다.</li>
+      <li>백업 파일 내보내기·가져오기와 글꼴 파일 추가는 이용자가 시스템 파일 선택기에서 직접 고른 위치·파일만 사용하며, 공유하기는 이용자가 직접 실행하는 동작입니다.</li>
+    </ul>
+    <div class="note">
+      <b>핵심:</b> 일정·할 일·일기·가계부 데이터는 100% 이용자의 기기 안에만 있으며, 개발자는 그 내용을 볼 수 없습니다.
+    </div>
+  </section>
+
+  <section class="card" id="s2">
+    <h2><span class="num">2</span>알림·기기 캘린더·지문 권한과 사용 목적</h2>
+    <p>앱은 아래 권한을 <strong>기능에 필요한 경우에만</strong> 사용하며, 요청하지 않는 권한은 다음과 같이 최소화하고 있습니다.</p>
+    <ul>
+      <li><strong>알림 표시(<code>POST_NOTIFICATIONS</code>):</strong> Android 13 이상에서 이용자가 일정 알림을 켤 때만 요청합니다. 일정 시각에 맞춘 <strong>기기 로컬 알림</strong>을 표시하는 데만 씁니다. 개발자 서버에서 보내는 푸시 알림은 없습니다.</li>
+      <li><strong>정확한 알람(<code>SCHEDULE_EXACT_ALARM</code>):</strong> 이용자가 지정한 시각에 정확히 로컬 알림을 울리기 위해 사용합니다.</li>
+      <li><strong>재부팅 후 복구(<code>RECEIVE_BOOT_COMPLETED</code>):</strong> 기기를 재부팅한 뒤 예약된 일정 알림을 다시 등록하고 홈 화면 위젯을 갱신하는 데만 사용합니다.</li>
+      <li><strong>기기 캘린더(<code>READ_CALENDAR</code>, <code>WRITE_CALENDAR</code>):</strong> ‘더보기 → 기기 캘린더 연동’을 이용자가 직접 켜고 권한을 허용한 경우에만, 기기에 저장된 캘린더(구글·삼성 캘린더 등)를 안드로이드 <code>CalendarContract</code>로 읽고 쓰는 데 사용합니다. 외부 서버·OAuth·Google API와는 통신하지 않으며, 이 권한을 허용하지 않아도 앱의 모든 기능이 동작합니다.</li>
+      <li><strong>지문 인식(<code>USE_BIOMETRIC</code>):</strong> ‘보안·잠금’의 지문 잠금을 이용자가 켠 경우에만 지문 인증 화면(BiometricPrompt)에 사용하는 일반 권한입니다. 지문 정보 자체는 앱이 저장하거나 외부로 보내지 않습니다.</li>
+      <li><strong>홈 화면 위젯 4종:</strong> 추가 권한이 필요 없습니다.</li>
+    </ul>
+    <p>
+      앱은 <strong>위치, 연락처, 카메라, 마이크, 저장소·사진(미디어), 알림 접근(NotificationListenerService)</strong> 권한을
+      요청하지 않으며, 다른 앱의 알림을 읽지 않습니다. 광고를 불러오기 위한 인터넷 관련 권한은 4절·5절에서 설명합니다.
+    </p>
+  </section>
+
+  <section class="card" id="s3">
+    <h2><span class="num">3</span>OCR(글자 인식) 기능 없음 · 사진·파일 접근</h2>
+    <p>
+      <strong>이 앱은 영수증·문서 사진을 읽는 OCR(광학 문자 인식) 기능을 포함하지 않습니다.</strong>
+      기기 안에서 동작하는 OCR SDK(ML Kit 등)도 사용하지 않으며, 카메라·사진첩 권한을 요청하지 않습니다.
+    </p>
+    <ul>
+      <li>달력 배경 사진은 이용자가 시스템 파일 선택기(SAF)로 직접 고른 이미지만 사용하며, 기기 안에서만 표시됩니다.</li>
+      <li>내 폰 글꼴(.ttf/.otf)과 앱 데이터 백업 파일(JSON)도 이용자가 직접 고른 파일만 읽습니다.</li>
+      <li>위 파일들은 외부 서버로 전송되지 않으며, 앱을 삭제하거나 앱 데이터를 지우면 함께 삭제됩니다.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="s4">
+    <h2><span class="num">4</span>광고(Google AdMob) 및 제3자 서비스</h2>
+    <p>
+      앱은 무료로 제공되며, 운영 비용을 충당하기 위해 화면 맨 아래에 <strong>Google AdMob</strong> 배너 광고를 표시합니다.
+      이를 위해 앱에는 Google Mobile Ads SDK가 포함되어 있습니다.
+    </p>
+    <p>Google은 광고 제공·맞춤형 광고·성과 측정 등의 목적으로 아래 정보를 수집·처리할 수 있습니다.</p>
+    <ul>
+      <li><strong>광고 ID(AD_ID)</strong> 등 기기의 광고 식별자</li>
+      <li>기기 정보(모델, 운영체제 버전, 언어·지역 설정, 화면 크기 등)</li>
+      <li>앱 상호작용 정보(광고 노출·클릭 기록, 앱 실행·세션 정보, IP 주소 기반의 대략적인 위치 등)</li>
+      <li>광고 성과 측정 및 부정 이용 방지를 위한 진단·기술적 정보</li>
+    </ul>
+    <p>
+      위 정보는 Google의 개인정보처리방침과 광고 관련 정책에 따라 처리됩니다. 앱에 입력한
+      일정·할 일·일기·가계부·메모 내용과 배경 사진·글꼴 파일은 광고 SDK에 전달되지 않습니다.
+    </p>
+    <div class="pill-row">
+      <a class="pill ext" href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google 개인정보처리방침</a>
+      <a class="pill ext" href="https://support.google.com/admob/answer/9012903" target="_blank" rel="noopener">Google 광고 파트너 정보</a>
+      <a class="pill ext" href="https://myadcenter.google.com/" target="_blank" rel="noopener">내 광고 센터(맞춤 광고 설정)</a>
+    </div>
+    <p style="font-size:14px;color:var(--sub);margin-top:10px;">
+      Google LLC의 개인정보처리방침: <a class="ext" href="https://policies.google.com/privacy" target="_blank" rel="noopener">https://policies.google.com/privacy</a>
+    </p>
+  </section>
+
+  <section class="card" id="s5">
+    <h2><span class="num">5</span>인터넷 연결 권한</h2>
+    <p>
+      앱은 <strong>광고(AdMob)를 불러오기 위해서만</strong> 인터넷 권한(<code>INTERNET</code>),
+      네트워크 상태 확인 권한(<code>ACCESS_NETWORK_STATE</code>), 광고 ID 권한(<code>com.google.android.gms.permission.AD_ID</code>)을
+      사용합니다. 달력, D-Day, 할 일, 일기장, 가계부, 위젯 등 앱의 모든 기능은 인터넷 연결 없이
+      <strong>100% 오프라인</strong>으로 동작합니다.
+    </p>
+  </section>
+
+  <section class="card" id="s6">
+    <h2><span class="num">6</span>데이터 보관 및 삭제 방법</h2>
+    <ul>
+      <li>일정·일기·가계부 등 모든 데이터는 이용자의 기기 안에만 남으며, 이용자가 삭제할 때까지 보관됩니다.</li>
+      <li><strong>앱 내에서 삭제:</strong> 일정·할 일·일기·가계부 항목·스티커를 삭제하면 해당 데이터가 즉시 기기에서 삭제됩니다.</li>
+      <li><strong>전체 삭제:</strong> 안드로이드 설정 → 애플리케이션 → 병아리 캘린더 → 저장 공간 → <strong>데이터 삭제</strong>를 실행하거나 앱을 삭제하면 기기에 저장된 모든 앱 데이터(내 폰 글꼴 사본·위젯 사본 포함)가 완전히 삭제됩니다.</li>
+      <li>개발자는 별도로 보관 중인 이용자 데이터를 갖고 있지 않으므로, 별도의 삭제 요청 절차가 필요하지 않습니다.</li>
+      <li>광고 관련 정보 처리에 대한 문의·삭제 요청은 Google의 개인정보처리방침 및 광고 설정을 통해 진행할 수 있습니다.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="s7">
+    <h2><span class="num">7</span>이용자의 선택권(광고 ID 등)</h2>
+    <p>이용자는 기기 설정에서 광고 관련 선택을 직접 관리할 수 있습니다.</p>
+    <ul>
+      <li>안드로이드 설정 → Google → 광고 → <strong>광고 ID 재설정</strong> 또는 <strong>광고 ID 삭제</strong></li>
+      <li>같은 화면에서 <strong>맞춤 광고 선택 해제(광고 개인정보 보호)</strong> 설정</li>
+      <li>앱 내에서 언제든지 일정·일기·가계부 항목을 삭제하거나 앱을 삭제해 데이터를 지울 수 있습니다.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="s8">
+    <h2><span class="num">8</span>아동의 개인정보</h2>
+    <p>
+      앱은 만 14세 미만 아동을 주 대상으로 하지 않으며, 아동의 개인정보를 고의로 수집하지 않습니다.
+      보호자께서 아동이 앱을 사용하면서 개인정보 관련 우려가 있는 경우 아래 문의처로 연락해 주시면
+      확인 후 필요한 조치를 취하겠습니다.
+    </p>
+  </section>
+
+  <section class="card" id="s9">
+    <h2><span class="num">9</span>방침의 변경</h2>
+    <p>
+      이 개인정보처리방침은 법령·서비스 내용·광고 SDK 변경 등에 따라 개정될 수 있습니다.
+      내용이 변경되는 경우 이 페이지에 개정 내용과 <strong>시행일</strong>을 명시하여 게시하고,
+      중요한 변경 사항은 앱 업데이트 또는 본 페이지를 통해 안내드립니다.
+    </p>
+    <p>현재 시행일: <strong>2026년 12월 21일</strong></p>
+  </section>
+
+  <section class="card" id="s10">
+    <h2><span class="num">10</span>문의처</h2>
+    <p>
+      이 개인정보처리방침 또는 앱의 개인정보 처리에 관한 문의·불편 사항은 아래 이메일로 연락해 주세요.
+    </p>
+    <ul>
+      <li>앱: <strong>병아리 캘린더</strong> (패키지명 <code>com.chickcal.app</code>)</li>
+      <li>이메일: <a href="mailto:dlrtn104@gmail.com">dlrtn104@gmail.com</a></li>
+      <li>시행일: 2026년 12월 21일</li>
+    </ul>
+  </section>
+
+  <section class="en" id="en" lang="en">
+    <h2>Privacy Policy <span class="flag">ENGLISH SUMMARY</span></h2>
+    <p><strong>App:</strong> 병아리 캘린더 (Chick Calendar) &nbsp;|&nbsp; <strong>Package:</strong> com.chickcal.app &nbsp;|&nbsp; <strong>Effective date:</strong> December 21, 2026</p>
+    <ul>
+      <li><strong>Local-only data.</strong> All events, D-Day items, to-dos, diary entries, ledger records, notes, stickers, and settings (fonts, theme, background photo) are stored only on the user's device: in the WebView <code>localStorage</code> (key <code>chickCal.v1</code>) and in a widget display copy in <code>SharedPreferences</code> (<code>chick_widget_data</code>). The developer operates no server and does not collect, transmit, or store this data. Android cloud backup is disabled (<code>allowBackup="false"</code>).</li>
+      <li><strong>Permissions.</strong> Notifications (<code>POST_NOTIFICATIONS</code>), exact alarm (<code>SCHEDULE_EXACT_ALARM</code>), and boot-completed (<code>RECEIVE_BOOT_COMPLETED</code>) are used only for local event reminders and widget refresh. Calendar read/write (<code>READ_CALENDAR</code>, <code>WRITE_CALENDAR</code>) is used only when the user enables device calendar sync and grants the permission; it works through Android's local <code>CalendarContract</code> with no Google API or server communication. Biometric (<code>USE_BIOMETRIC</code>) is used only for the optional fingerprint lock. The app does not request location, contacts, camera, microphone, storage/media, or notification-listener access.</li>
+      <li><strong>No OCR.</strong> The app contains no OCR (text recognition) feature and no on-device OCR SDK, and it does not request camera or photo-library permissions. Background photos, font files (.ttf/.otf), and backup JSON files are read only from files the user explicitly picks with the system file picker and stay on the device.</li>
+      <li><strong>Advertising (Google AdMob).</strong> To keep the app free, a banner ad is shown at the bottom via Google AdMob (Google Mobile Ads SDK). Google may collect and process the Advertising ID (AD_ID), device information, approximate location (IP-based), app interaction and diagnostic data for ad serving, personalized advertising, and measurement, in accordance with Google's privacy policy: <a class="ext" href="https://policies.google.com/privacy" target="_blank" rel="noopener">https://policies.google.com/privacy</a>. App content (events, diary, ledger, notes, photos, fonts) is never shared with the ad SDK.</li>
+      <li><strong>Internet permission.</strong> Used only to load ads; all calendar features work 100% offline.</li>
+      <li><strong>Deleting your data.</strong> Delete items in the app, or clear app storage / uninstall the app from Android Settings to remove all locally stored data. Users can reset or delete their Advertising ID and opt out of personalized ads in Android Settings → Google → Ads.</li>
+      <li><strong>Children.</strong> The app is not directed at children under 14 and does not knowingly collect children's personal information.</li>
+      <li><strong>Contact:</strong> <a href="mailto:dlrtn104@gmail.com">dlrtn104@gmail.com</a></li>
+    </ul>
+  </section>
+
+  <footer class="foot">
+    <span class="chick">🐥</span>
+    병아리 캘린더 · 개인정보처리방침<br>
+    시행일 2026년 12월 21일 · 문의 dlrtn104@gmail.com
+  </footer>
+
+</main>
+</body>
+</html>
