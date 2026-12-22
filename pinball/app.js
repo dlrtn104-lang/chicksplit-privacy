@@ -514,7 +514,7 @@ function renderResultOverlay() {
       <span class="p-dot" style="background:${c.bg}"></span>
       <span class="rn">${esc(p.name)}${p.id === S.myId ? ' (나)' : ''}</span>
       <span class="rs">${p.score > 0 ? '+' : ''}${p.score}점</span>
-      <span class="rt">${p.left ? '나감' : (p.alive ? '생존 🏆' : '아웃')}</span>
+      <span class="rt">${p.left ? '나감' : (p.alive ? '생존 🏆' : (i === 0 ? '최후의 1인 🏆' : '아웃'))}</span>
     </div>`;
   }).join('');
   if (S.isHost) { rematchBtn.textContent = '한 판 더 🔁'; resultHint.textContent = '누르면 모두 다시 레디부터!'; }
