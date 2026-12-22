@@ -1,5 +1,5 @@
 /* ============================================================
-   핀볼 배틀 — app.js (v1.2.0)
+   햅틱볼 — app.js (v1.3.0)
    서버 없이 공개 MQTT-over-WSS 릴레이(mesh)로 방을 동기화한다.
    방장(방을 만든 사람)이 물리 시뮬레이션을 돌리고 16Hz 스냅샷을
    publish하면, 참가자들은 보간해서 그리고 자기 터치를 'hit'로 보낸다.
@@ -32,16 +32,26 @@
      매 판 랜덤 장애물 맵 — buildMap(mapSeed) 가 mulberry32 PRNG 로 중간 8개 구간(68유닛 × 8)을
      모듈 풀 10종에서 셔플·좌우 반전·속도·위상 변형해 배치. 방장이 판 시작마다 새 mapSeed 를 뽑아
      state 메시지로 전파하고, 게스트는 mapSeed 가 바뀌면 즉시 같은 buildMap 으로 동일 맵을 그린다.
+   - v1.3.0: 명칭을 「햅틱볼 (HAPTIC BALL)」로 전면 변경(URL /pinball/ 유지, og.png?v=3)
+     · AI 봇 추가/제거: 방장 전용 「+ 봇 추가」, 봇 행 ✕ 제거, 이름 「봇 알파/베타/감마/델타/…」,
+       항상 자동 레디 ✓, 사람+봇 합쳐 최대 8명, 로비 변경은 state 로 게스트에 즉시 동기화
+     · 혼자 테스트 ▶ = 나 + 봇 2명 3인 테스트
+     · 봇 AI(방장 시뮬레이션 전용): 약 1.1~2.2초 간격으로 살아 있는 다른 공 하나를 골라
+       v1.2.0 쳐내기 힘 범위(ix ±38 / iy -12..58) 안의 자연스러운 오차로 applyHitToBall 호출
+     · 내 공 피격 알림: 테두리 붉은 네온 번쩍(0.32초) + 상단 토스트 「⚡ OO님이 내 공을 건드렸어요!」
+       (1.5초 뒤 자동 페이드) + 진동 + 공격자 색 링이 맞은 공 주위에 약 1.8초 잔류
    ============================================================ */
 (() => {
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/';
 const W = 100, H = 720, R = 3.89, G = 90, MAXSP = 205, HIT_MAXSP = 205;
 const ROUND_MS = 150000, CD_GO = 3000, CD_TOTAL = 3600, SNAP_MS = 62;
 const MAX_PLAYERS = 8;
+const BOT_NAMES = ['봇 알파', '봇 베타', '봇 감마', '봇 델타', '봇 엡실론', '봇 제타', '봇 에타'];
+const BOT_MIN_MS = 1100, BOT_MAX_MS = 2200; // 봇 공격 간격 1.1~2.2초
 const MIN_VIEW_H = 150;      // 추적 카메라에서 데스크톱·가로 화면이 과도하게 확대되지 않도록 하는 최소 보이는 세로(월드 단위)
 const TOPIC_BASE = 'chickpin/v1/';
 const CAM_MODES = ['me', 'lead', 'full'];
@@ -283,9 +293,9 @@ const ZONES = [
 const GAMES = [
   {
     id: 'pinball',
-    title: '핀볼 배틀',
-    desc: '매 판 랜덤으로 바뀌는 회전 풍차·십자 풍차·왕복 바·깔때기 장애물을 뚫고 내려가는 초장거리 멀티 핀볼 · 2~8명',
-    tag: '지금 플레이 가능',
+    title: '햅틱볼',
+    desc: '매 판 랜덤으로 바뀌는 회전 풍차·십자 풍차·왕복 바·깔때기 장애물을 뚫고 내려가는 초장거리 멀티 햅틱볼 · 2~8명 · AI 봇',
+    tag: '지금 플레이 가능 · 봇 추가 가능',
     available: true
   }
 ];
@@ -359,12 +369,12 @@ const S = {
   lastTau: 0,
   cdActive: false, cdStart: 0, cdShown: -1,
   shake: null, resultKey: '',
-  lastHit: null,
+  lastHit: null, lastHitFx: null, attackAlert: null,
   mc: null
 };
 S.colorSel = S.profile.color || 0;
 
-const HOST = { sim: null, startedAt: 0, lastSimTick: 0, finishAt: 0, outN: 0, snapSeq: 0, cdTimer: null, takeoverTimer: null, lastStateBeat: 0 };
+const HOST = { sim: null, startedAt: 0, lastSimTick: 0, finishAt: 0, outN: 0, snapSeq: 0, cdTimer: null, takeoverTimer: null, lastStateBeat: 0, botSeq: 0, botHits: 0 };
 const NET = { room: null, topic: null, clients: new Map(), token: 0 };
 const JOIN = { helloTimer: null, rehello: null };
 const DBG = { logs: [] };
@@ -385,6 +395,7 @@ const scoreStrip = $('scoreStrip'), resultOverlay = $('resultOverlay'), resultWi
 const rematchBtn = $('rematchBtn'), resultHint = $('resultHint');
 const netPill = $('netPill'), netPillTxt = $('netPillTxt'), roomPill = $('roomPill');
 const toastEl = $('toast'), copyModal = $('copyModal'), copyModalText = $('copyModalText');
+const attackFlashEl = $('attackFlash'), attackBannerEl = $('attackBanner'), attackBannerTxt = $('attackBannerTxt');
 
 /* ---------- small utilities ---------- */
 let toastTimer = null;
@@ -404,6 +415,41 @@ function vibrate(ms) {
   } catch (e) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e2) {} }
 }
 function shakeEl(el) { if (!el) return; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+/* ---------- 내 공 피격 알림 (v1.3.0) ---------- */
+let attackBannerTimer = null, attackBannerHideTimer = null, attackFlashTimer = null;
+function showAttackAlert(byId) {
+  const p = findP(byId);
+  const name = p ? p.name : '상대';
+  const msg = `⚡ ${name}님이 내 공을 건드렸어요!`;
+  S.attackAlert = { by: byId, name, text: msg, t: Math.round(performance.now()) };
+  if (attackBannerEl && attackBannerTxt) {
+    attackBannerTxt.textContent = msg;
+    attackBannerEl.hidden = false;
+    attackBannerEl.classList.remove('fade');
+    attackBannerEl.classList.add('show');
+    clearTimeout(attackBannerTimer); clearTimeout(attackBannerHideTimer);
+    // 1.5초 뒤 자동 페이드 → 0.34초 후 숨김
+    attackBannerTimer = setTimeout(() => {
+      attackBannerEl.classList.remove('show');
+      attackBannerEl.classList.add('fade');
+      attackBannerHideTimer = setTimeout(() => { attackBannerEl.hidden = true; attackBannerEl.classList.remove('fade'); }, 360);
+    }, 1500);
+  }
+  // 화면을 가리지 않는 테두리 붉은 네온 번쩍 (0.32초)
+  if (attackFlashEl) {
+    attackFlashEl.classList.remove('on'); void attackFlashEl.offsetWidth;
+    attackFlashEl.classList.add('on');
+    clearTimeout(attackFlashTimer);
+    attackFlashTimer = setTimeout(() => attackFlashEl.classList.remove('on'), 330);
+  }
+  vibrate([70, 40, 90]);
+}
+function clearAttackAlert() {
+  clearTimeout(attackBannerTimer); clearTimeout(attackBannerHideTimer); clearTimeout(attackFlashTimer);
+  S.attackAlert = null;
+  if (attackBannerEl) { attackBannerEl.hidden = true; attackBannerEl.classList.remove('show', 'fade'); }
+  if (attackFlashEl) attackFlashEl.classList.remove('on');
+}
 function findP(id) { for (const p of S.players) if (p.id === id) return p; return null; }
 function meP() { return findP(S.myId); }
 function colorOf(p) { return COLORS[((p && p.color) | 0) % COLORS.length]; }
@@ -415,7 +461,7 @@ function shareLink() {
   return base + '?room=' + (S.room || '');
 }
 function shareText() {
-  return `🔮 핀볼 배틀 같이 하자!\n손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀\n방 코드: ${S.room}`;
+  return `🔮 햅틱볼 같이 하자!\n손가락으로 공을 아래로 쳐내는 멀티 햅틱볼\n방 코드: ${S.room}`;
 }
 
 /* ---------- bridge / host flag (localStorage 2시간 백업) ---------- */
@@ -601,6 +647,9 @@ function startSolo() {
   S.myName = normalizeName(S.profile && S.profile.name) || '나';
   S.myColor = (((S.profile && S.profile.color) | 0) % COLORS.length + COLORS.length) % COLORS.length;
   S.players = [{ id: S.myId, name: S.myName, color: S.myColor, score: 0, ready: true, alive: false, outOrder: 0, seat: 0, inRound: false, left: false, joinedAt: Date.now() }];
+  // v1.3.0: 혼자 테스트 = 나 + AI 봇 2명 (3인 테스트)
+  S.players.push(makeBotPlayer('봇 알파'));
+  S.players.push(makeBotPlayer('봇 베타'));
   S.phase = 'lobby'; S.round = 0; S.rank = [];
   S.lastSeen[S.myId] = performance.now();
   updateNetPill();
@@ -612,7 +661,7 @@ function soloStartRound() {
   clearTimeout(HOST.cdTimer); HOST.cdTimer = null;
   S.round++; S.phase = 'countdown'; S.rank = []; S.resultKey = '';
   buildMap(nextMapSeed()); // 매 판 새 랜덤 장애물 맵
-  HOST.outN = 0; HOST.finishAt = 0; HOST.sim = null; S.soloResult = null;
+  HOST.outN = 0; HOST.finishAt = 0; HOST.sim = null; HOST.botHits = 0; S.soloResult = null;
   for (const p of S.players) { p.score = 0; p.alive = true; p.inRound = true; p.outOrder = 0; p.ready = true; p.left = false; }
   clearViewFx(); S.cdActive = false; countdown.hidden = true; resultOverlay.hidden = true;
   syncScreenFromPhase();
@@ -743,7 +792,7 @@ function leaveRoom() {
 }
 function pickSuccessor() {
   const now = performance.now();
-  return S.players.filter(p => p.id !== S.myId && !p.left && (now - (S.lastSeen[p.id] || 0)) < 6000).sort((a, b) => a.seat - b.seat)[0] || null;
+  return S.players.filter(p => p.id !== S.myId && !p.left && !p.bot && (now - (S.lastSeen[p.id] || 0)) < 6000).sort((a, b) => a.seat - b.seat)[0] || null;
 }
 
 /* ---------- LOBBY ---------- */
@@ -758,13 +807,16 @@ function renderLobby() {
     const isHostP = p.id === S.hostId, isMe = p.id === S.myId;
     let badge;
     if (inGame && !p.inRound) badge = '<span class="badge wait">다음 판</span>';
+    else if (p.bot) badge = '<span class="badge ready">자동 레디 ✓</span>';
     else badge = p.ready ? '<span class="badge ready">레디 ✓</span>' : '<span class="badge wait">대기 중</span>';
-    return `<div class="p-row ${isMe ? 'me' : ''}">
+    return `<div class="p-row ${isMe ? 'me' : ''} ${p.bot ? 'bot' : ''}" data-pid="${esc(p.id)}">
       <span class="p-dot" style="background:${c.bg}"></span>
-      <span class="p-name">${esc(p.name)}${isMe ? '<em>나</em>' : ''}</span>
+      <span class="p-name">${p.bot ? '🤖 ' : ''}${esc(p.name)}${isMe ? '<em>나</em>' : ''}</span>
       ${isHostP ? '<span class="badge host">👑 방장</span>' : ''}
+      ${p.bot ? '<span class="badge bot">봇</span>' : ''}
       ${badge}
       ${p.score ? `<span class="p-score">${p.score > 0 ? '+' : ''}${p.score}점</span>` : ''}
+      ${(S.isHost && p.bot) ? `<button type="button" class="p-x" data-remove="${esc(p.id)}" aria-label="${esc(p.name)} 빼기" title="봇 빼기">✕</button>` : ''}
     </div>`;
   }).join('') || '<div class="lobby-hint">참가자를 기다리는 중…</div>';
   lobbyGameBanner.hidden = S.phase === 'lobby';
@@ -796,11 +848,14 @@ function renderLobbyActions() {
       : (waiting.length
           ? `${waiting.map(p => p.name).join(', ')}님이 레디하면 바로 시작할 수 있어요`
           : '전원 레디 완료! 시작을 눌러요');
+    const botN = S.players.filter(p => p.bot && !p.left).length;
     lobbyActions.innerHTML = `
-      <div class="lobby-hint host-auto">👑 방장은 자동 레디 ✓</div>
+      <div class="lobby-hint host-auto">👑 방장은 자동 레디 ✓${botN ? ` · 🤖 봇 ${botN}명` : ''}</div>
       <button id="startBtn" class="btn btn-primary btn-xl" type="button" ${canStart ? '' : 'disabled'}>${esc(startLabel)}</button>
-      <div class="lobby-hint" id="startHint">${esc(hint)}</div>`;
+      <div class="lobby-hint" id="startHint">${esc(hint)}</div>
+      <button id="addBotBtn" class="btn btn-ghost btn-sm add-bot-btn" type="button" ${n >= MAX_PLAYERS ? 'disabled' : ''}>+ 봇 추가 🤖</button>`;
     $('startBtn').onclick = hostStartGame;
+    const ab = $('addBotBtn'); if (ab) ab.onclick = hostAddBot;
   } else {
     const hostP = findP(S.hostId);
     const othersWaiting = S.players.filter(p => p.id !== S.hostId && p.id !== S.myId && !p.left && !p.ready);
@@ -864,7 +919,7 @@ function renderResultOverlay() {
   if (S.solo) {
     const sr = S.soloResult || { survivedMs: 0, out: true };
     const sec = Math.max(0, Math.min(ROUND_MS, sr.survivedMs)) / 1000;
-    resultWinner.textContent = sr.out ? '1인 테스트 · 아웃!' : `1인 테스트 · ${fmtTime(ROUND_MS)} 완주! 🎉`;
+    resultWinner.textContent = sr.out ? '🤖 봇 2명과 3인 테스트 · 아웃!' : `🤖 봇 2명과 3인 테스트 · ${fmtTime(ROUND_MS)} 완주! 🎉`;
     resultSub.textContent = sr.out ? `${sec.toFixed(1)}초 버텼어요 · 긴 맵 · 장애물 · 카메라 3종 확인` : '끝까지 살아남았어요!';
   } else if (winner) {
     resultWinner.textContent = `🏆 ${winner.name} 우승!`;
@@ -900,8 +955,9 @@ function renderResultOverlay() {
   const key = `${S.round}|${S.rank.join(',')}|${rankP.map(p => p.score).join(',')}`;
   if (S.resultKey !== key) {
     S.resultKey = key;
-    if (winner) {
-      if (winner.id === S.myId) { Sound.win(); vibrate([20, 40, 20, 40, 70]); }
+    if (winner || S.solo) {
+      const meWin = S.solo ? !(S.soloResult && S.soloResult.out) : (winner.id === S.myId);
+      if (meWin) { Sound.win(); vibrate([20, 40, 20, 40, 70]); }
       else { Sound.out(0.8); vibrate(40); }
     }
   }
@@ -1030,7 +1086,7 @@ function buildState() {
     t: 'state', id: S.myId, host: S.hostId, term: S.term, phase: S.phase, round: S.round,
     mapSeed: S.mapSeed >>> 0,
     rank: S.rank.slice(),
-    players: S.players.map(p => ({ id: p.id, n: p.name, c: p.color, s: p.score, r: p.ready ? 1 : 0, a: p.alive ? 1 : 0, o: p.outOrder || 0, i: p.inRound ? 1 : 0, st: p.seat, l: p.left ? 1 : 0 }))
+    players: S.players.map(p => ({ id: p.id, n: p.name, c: p.color, s: p.score, r: p.ready ? 1 : 0, a: p.alive ? 1 : 0, o: p.outOrder || 0, i: p.inRound ? 1 : 0, st: p.seat, l: p.left ? 1 : 0, b: p.bot ? 1 : 0 }))
   };
 }
 function hostOnHello(msg, explicit) {
@@ -1101,7 +1157,7 @@ function hostStartGame() {
   HOST.outN = 0; HOST.finishAt = 0; HOST.sim = null;
   for (const p of S.players) {
     if (p.left) p.inRound = false;
-    p.score = 0; p.alive = true; p.inRound = !p.left; p.outOrder = 0; p.ready = false;
+    p.score = 0; p.alive = true; p.inRound = !p.left; p.outOrder = 0; p.ready = !!p.bot;
   }
   clearViewFx(); S.cdActive = false;
   bcastState();
@@ -1119,9 +1175,11 @@ function hostBeginPlay() {
   const roster = S.players.filter(p => p.inRound && !p.left);
   const n = roster.length;
   const balls = roster.map((p, i) => ({
-    pid: p.id, x: W * (i + 1) / (n + 1), y: -R - i * 9, vx: (Math.random() * 2 - 1) * 10, vy: 8, lastTouchBy: null, padT: {}
+    pid: p.id, x: W * (i + 1) / (n + 1), y: -R - i * 9, vx: (Math.random() * 2 - 1) * 10, vy: 8, lastTouchBy: null, padT: {},
+    botNextAt: p.bot ? now + BOT_MIN_MS + Math.random() * (BOT_MAX_MS - BOT_MIN_MS) : null
   }));
   HOST.sim = { balls };
+  HOST.botHits = 0;
   S.snaps = [];
   bcastState();
   onRosterChanged();
@@ -1133,7 +1191,7 @@ function hostRematch() {
   HOST.sim = null; HOST.finishAt = 0; HOST.outN = 0;
   clearViewFx(); S.cdActive = false; countdown.hidden = true;
   S.players = S.players.filter(p => !p.left);
-  for (const p of S.players) { p.score = 0; p.ready = p.id === S.myId; p.alive = false; p.outOrder = 0; p.inRound = false; }
+  for (const p of S.players) { p.score = 0; p.ready = (p.id === S.myId) || !!p.bot; p.alive = false; p.outOrder = 0; p.inRound = false; }
   bcastState();
   syncScreenFromPhase();
   Sound.ready(true);
@@ -1201,9 +1259,17 @@ function outBall(ball, now) {
   bcastState();
   const alive = S.players.filter(q => q.inRound && q.alive && !q.left).length;
   if (S.solo) {
-    // 1인 테스트: 공이 아웃되면 바로 결과·다시 하기 화면으로
-    S.soloResult = { survivedMs: Math.max(0, now - HOST.startedAt), out: true };
-    if (!HOST.finishAt) HOST.finishAt = now + 420;
+    // v1.3.0 3인 테스트(나 + 봇 2명): 내 공이 빠지면 결과, 봇이 모두 빠지면 완주 결과
+    if (ball.pid === S.myId) {
+      S.soloResult = { survivedMs: Math.max(0, now - HOST.startedAt), out: true };
+      if (!HOST.finishAt) HOST.finishAt = now + 420;
+    } else {
+      const botsLeft = S.players.filter(q => q.bot && q.inRound && q.alive && !q.left).length;
+      if (botsLeft === 0 && !S.soloResult) {
+        S.soloResult = { survivedMs: Math.max(0, now - HOST.startedAt), out: false };
+        if (!HOST.finishAt) HOST.finishAt = now + 420;
+      }
+    }
   } else if (alive <= 1 && !HOST.finishAt) HOST.finishAt = now + 900;
   onRosterChanged();
 }
@@ -1225,6 +1291,70 @@ function hostOnHit(msg) {
   const p = findP(msg.id); if (!p || !p.alive || !p.inRound || p.left) return;
   const ball = HOST.sim.balls.find(b => b.pid === msg.ball); if (!ball) return;
   applyHitToBall(msg.id, ball, msg.ix, msg.iy);
+}
+
+/* ============================================================
+   AI 봇 (v1.3.0 — 방장 로비에서 추가/제거, 방장 시뮬레이션에서만 동작)
+   ============================================================ */
+function nextBotName() {
+  const used = new Set(S.players.map(p => normKey(p.name)));
+  for (const n of BOT_NAMES) if (!used.has(normKey(n))) return n;
+  let i = BOT_NAMES.length + 1;
+  while (used.has(normKey('봇 ' + i))) i++;
+  return '봇 ' + i;
+}
+function pickBotColor() {
+  const cnt = new Array(COLORS.length).fill(0);
+  for (const p of S.players) cnt[(((p.color | 0) % COLORS.length) + COLORS.length) % COLORS.length]++;
+  let best = 0;
+  for (let i = 1; i < COLORS.length; i++) if (cnt[i] < cnt[best]) best = i;
+  return best;
+}
+function makeBotPlayer(name) {
+  const seat = S.players.reduce((m, p) => Math.max(m, p.seat), -1) + 1;
+  const id = 'bot' + (++HOST.botSeq) + '-' + Math.random().toString(36).slice(2, 6);
+  return { id, name: normalizeName(name), color: pickBotColor(), score: 0, ready: true, alive: false, outOrder: 0, seat, inRound: false, left: false, joinedAt: Date.now(), bot: true };
+}
+function hostAddBot() {
+  if (!S.isHost || S.phase !== 'lobby' || S.solo) return false;
+  if (S.players.filter(p => !p.left).length >= MAX_PLAYERS) { toast(`방이 가득 찼어요 (최대 ${MAX_PLAYERS}명)`); return false; }
+  const p = makeBotPlayer(nextBotName());
+  S.players.push(p);
+  dlog('bot-add', p.id, p.name, 'total', S.players.length);
+  Sound.ensure(); Sound.pop(0.6); vibrate(10);
+  bcastState(); onRosterChanged();
+  return true;
+}
+function hostRemoveBot(id) {
+  if (!S.isHost) return false;
+  const p = findP(id);
+  if (!p || !p.bot) return false;
+  hostRemovePlayer(id);
+  return true;
+}
+/* v1.2.0 쳐내기 힘 범위(ix ±38 / iy -12..58) 안에서 자연스러운 오차 */
+function botPickImpulse() {
+  const ix = clamp((Math.random() * 2 - 1) * 38 * (0.45 + Math.random() * 0.55), -38, 38);
+  const iy = clamp(-12 + Math.random() * 70, -12, 58);
+  return { ix: r1(ix), iy: r1(iy) };
+}
+function botStep(now) {
+  if (!S.isHost || S.phase !== 'playing' || !HOST.sim) return;
+  const balls = HOST.sim.balls;
+  if (balls.length < 2) return;
+  for (const b of balls.slice()) {
+    const p = findP(b.pid);
+    if (!p || !p.bot) continue;
+    if (b.botNextAt == null) b.botNextAt = now + BOT_MIN_MS + Math.random() * (BOT_MAX_MS - BOT_MIN_MS);
+    if (now < b.botNextAt) continue;
+    b.botNextAt = now + BOT_MIN_MS + Math.random() * (BOT_MAX_MS - BOT_MIN_MS);
+    const targets = HOST.sim.balls.filter(t => t.pid !== b.pid);
+    if (!targets.length) continue;
+    const tgt = targets[Math.floor(Math.random() * targets.length)];
+    const imp = botPickImpulse();
+    HOST.botHits = (HOST.botHits || 0) + 1;
+    applyHitToBall(p.id, tgt, imp.ix, imp.iy);
+  }
 }
 
 /* 캡슐(선분 + 반지름)과 공의 충돌. vpOf(px,py)가 있으면 움직이는 장애물(표면 속도 + 마찰 이송) */
@@ -1368,6 +1498,7 @@ function simTick(now) {
   const tau = Math.max(0, (now - HOST.startedAt) / 1000);
   stepPhysics(dt, now, tau);
   if (S.phase !== 'playing') return;
+  botStep(now);
   if (now - HOST.startedAt >= ROUND_MS) hostFinish();
   else if (HOST.finishAt && now >= HOST.finishAt) hostFinish();
 }
@@ -1393,7 +1524,7 @@ function onStateMessage(msg) {
     const o = olds.get(q.id);
     return {
       id: q.id, name: q.n, color: q.c, score: q.s || 0, ready: !!q.r, alive: !!q.a, outOrder: q.o || 0,
-      inRound: !!q.i, seat: q.st, left: !!q.l, joinedAt: o ? o.joinedAt : Date.now()
+      inRound: !!q.i, seat: q.st, left: !!q.l, bot: !!q.b, joinedAt: o ? o.joinedAt : Date.now()
     };
   }).sort((a, b) => a.seat - b.seat);
   if (S.phase === 'lobby') S.players = S.players.filter(p => !p.left);
@@ -1427,7 +1558,7 @@ function tryTakeover() {
   if (S.isHost || !S.joined || !S.hostId) return;
   const now = performance.now();
   if (now - (S.lastSeen[S.hostId] || 0) < 5000) return;
-  const cands = S.players.filter(p => p.id !== S.hostId && !p.left && (p.id === S.myId || (now - (S.lastSeen[p.id] || 0)) < 5500));
+  const cands = S.players.filter(p => p.id !== S.hostId && !p.left && !p.bot && (p.id === S.myId || (now - (S.lastSeen[p.id] || 0)) < 5500));
   cands.sort((a, b) => a.seat - b.seat);
   if (cands.length && cands[0].id === S.myId) becomeHost();
 }
@@ -1446,12 +1577,14 @@ function becomeHost() {
     for (const p of S.players) {
       if (p.inRound && p.alive && p.left === false) {
         const d = src.get(p.id);
-        balls.push({ pid: p.id, x: d ? d.x : W / 2, y: d ? d.y : 20, vx: 0, vy: 10, lastTouchBy: null, padT: {} });
+        balls.push({ pid: p.id, x: d ? d.x : W / 2, y: d ? d.y : 20, vx: 0, vy: 10, lastTouchBy: null, padT: {},
+          botNextAt: p.bot ? now + BOT_MIN_MS + Math.random() * (BOT_MAX_MS - BOT_MIN_MS) : null });
       }
     }
     HOST.startedAt = now - (ROUND_MS - Math.max(0, timeLeftNow()));
     HOST.lastSimTick = now;
     HOST.outN = S.players.reduce((m, p) => Math.max(m, p.outOrder || 0), 0);
+    HOST.botHits = 0;
     HOST.sim = { balls };
     HOST.finishAt = balls.length <= 1 ? now + 600 : 0;
     S.snaps = [];
@@ -1555,16 +1688,23 @@ function applyFx(fx, skipVisual) {
   if (!fx || !fx.k) return;
   if (fx.k === 'hit') {
     const target = findP(fx.target);
+    const attacker = findP(fx.by);
     const p = fx.p || 0.3;
+    S.lastHitFx = { by: fx.by, target: fx.target, p, t: Math.round(now) };
     if (!skipVisual) {
       S.fx.push({ k: 'ring', x: fx.x, y: fx.y, t0: now, dur: 400, col: '#FFFFFF' });
       S.fx.push({ k: 'text', text: '톡!', x: fx.x, y: fx.y - 6, t0: now, dur: 560, size: 5.2 + 2.2 * p, col: '#FFE8A3' });
       spawnParts(fx.x, fx.y, target ? colorOf(target).bg : '#FFD24C', Math.round(6 + 8 * p), p);
       Sound.pop(0.75 + p * 0.5);
       if (p > 0.8) shakeScreen(now, 1.0, 110);
+      // v1.3.0: 내 공이 다른 사람/봇에게 맞았을 때 — 공격자 색 링 1.8초 + 테두리 번쩍 + 상단 배너 + 진동
+      if (fx.target === S.myId && fx.by !== S.myId) {
+        S.fx.push({ k: 'alertRing', pid: fx.target, col: attacker ? colorOf(attacker).bg : '#FF5E6C', t0: now, dur: 1800 });
+        showAttackAlert(fx.by);
+      }
     }
     if (fx.by === S.myId && fx.target !== S.myId) vibrate(18);
-    else if (fx.target === S.myId && fx.by !== S.myId) vibrate(55);
+    else if (fx.target === S.myId && fx.by !== S.myId) { /* showAttackAlert 에서 진동 */ }
     else if (fx.by === S.myId && fx.target === S.myId) vibrate(14);
   } else if (fx.k === 'out') {
     const p = findP(fx.pid), a = fx.by && fx.by !== fx.pid ? findP(fx.by) : null;
@@ -2206,6 +2346,17 @@ function drawFxList(ctx, now) {
         ctx.globalAlpha = Math.max(0, 1 - t);
         ctx.beginPath(); ctx.arc(px, py, q.r * (1 - t * 0.45), 0, 7); ctx.fill();
       }
+    } else if (f.k === 'alertRing') {
+      // 내 공 주위에 공격자 색 링이 약 1.8초 은은하게 남는다
+      const pos = S.dispBalls.get(f.pid);
+      if (!pos) { keep.pop(); ctx.restore(); continue; }
+      const fade = t > 0.8 ? Math.max(0, 1 - (t - 0.8) / 0.2) : 1;
+      const pul = 0.72 + 0.28 * Math.sin(t * 22 + f.t0 * 0.01);
+      ctx.globalAlpha = fade * (0.42 + 0.34 * pul);
+      const rr = R + 1.95 + 0.42 * pul;
+      ctx.beginPath(); ctx.arc(pos.x, pos.y, rr, 0, 7);
+      ctx.lineWidth = 1.15; ctx.strokeStyle = f.col || '#FF5E6C';
+      ctx.shadowColor = f.col || '#FF5E6C'; ctx.shadowBlur = 5; ctx.stroke();
     } else if (f.k === 'banner') {
       const e = t < 0.12 ? t / 0.12 : 1;
       const a = t < 0.82 ? 1 : Math.max(0, 1 - (t - 0.82) / 0.18);
@@ -2392,7 +2543,7 @@ setInterval(() => { // housekeeping 400ms
   if (!NET.room || !S.joined) return;
   if (S.isHost) {
     for (const p of S.players.slice()) {
-      if (p.id === S.myId) continue;
+      if (p.id === S.myId || p.bot) continue; // 봇은 하트비트를 보내지 않으므로 제거 대상에서 제외
       if (p.left) { if (S.phase === 'lobby') hostRemovePlayer(p.id); continue; }
       if (now - (S.lastSeen[p.id] || 0) > 6000) hostRemovePlayer(p.id);
     }
@@ -2422,7 +2573,9 @@ function resetRoomState() {
   clearViewFx(); S.camPhase = ''; S.cam.frozen = false;
   S.cdActive = false; countdown.hidden = true; resultOverlay.hidden = true;
   S.resultKey = ''; S.lastSeen = {}; S.timeLeft = ROUND_MS;
+  S.lastHit = null; S.lastHitFx = null; clearAttackAlert();
   HOST.sim = null; HOST.startedAt = 0; HOST.lastSimTick = 0; HOST.finishAt = 0; HOST.outN = 0; HOST.snapSeq = 0; HOST.lastStateBeat = 0;
+  HOST.botSeq = 0; HOST.botHits = 0;
   gest = null;
 }
 
@@ -2437,7 +2590,7 @@ async function doShare() {
   try {
     const BR = bridge();
     if (BR && typeof BR.share === 'function') {
-      BR.share('복불복 미니게임 · 핀볼 배틀', text, link);
+      BR.share('복불복 미니게임 · 햅틱볼', text, link);
       return;
     }
   } catch (e) {}
@@ -2513,7 +2666,7 @@ if (shareSheet) {
   shareSheetOther.onclick = async () => {
     if (!shareSheetData) return;
     try {
-      await navigator.share({ title: '복불복 미니게임 · 핀볼 배틀', text: shareSheetData.text, url: shareSheetData.link });
+      await navigator.share({ title: '복불복 미니게임 · 햅틱볼', text: shareSheetData.text, url: shareSheetData.link });
       closeShareSheet();
     } catch (e) {}
   };
@@ -2539,6 +2692,15 @@ $('homeCodeInput2').addEventListener('keydown', e => { if (e.key === 'Enter') $(
 $('homeBack').onclick = () => { Sound.pop(); goHomePick(); };
 $('makeRoomBtn').onclick = makeRoom;
 $('soloBtn').onclick = startSolo;
+rosterList.onclick = (e) => {
+  const btn = e.target.closest('[data-remove]'); if (!btn) return;
+  e.preventDefault();
+  if (!S.isHost) return;
+  const id = btn.getAttribute('data-remove');
+  const p = findP(id); if (!p || !p.bot) return;
+  Sound.ensure(); Sound.pop(0.5); vibrate(10);
+  if (hostRemoveBot(id)) toast(`${p.name} 뺐어요`);
+};
 $('joinShareBtn').onclick = doShare;
 $('joinCopyBtn').onclick = doCopy;
 $('lobbyShareBtn').onclick = doShare;
@@ -2601,7 +2763,7 @@ if (S.screen === 'home' && !S.room) showScreen('home');
 
 /* ---------- debug hooks (테스트용) ---------- */
 window.__cp = {
-  VERSION, S, NET, HOST, COLORS, PINS, WALLS, MOVERS, PADS, ZONES, W, H, R, ROUND_MS, MIN_VIEW_H, buildMap, MODULE_NAMES, MAP_MID_Y0, MAP_BOT_Y0, MAP_SLOT_H,
+  VERSION, S, NET, HOST, COLORS, PINS, WALLS, MOVERS, PADS, ZONES, W, H, R, ROUND_MS, MIN_VIEW_H, buildMap, MODULE_NAMES, MAP_MID_Y0, MAP_BOT_Y0, MAP_SLOT_H, BOT_NAMES, MAX_PLAYERS,
   debug: {
     state() {
       return {
@@ -2610,7 +2772,7 @@ window.__cp = {
         isHost: S.isHost, hostId: S.hostId, term: S.term, phase: S.phase, round: S.round,
         mapSeed: S.mapSeed, mapOrder: S.mapPlan ? S.mapPlan.order.slice() : null,
         joined: S.joined, joinPending: S.joinPending, cdActive: S.cdActive,
-        players: S.players.map(p => ({ id: p.id, name: p.name, seat: p.seat, score: p.score, ready: !!p.ready, alive: !!p.alive, outOrder: p.outOrder || 0, inRound: !!p.inRound, left: !!p.left, host: p.id === S.hostId })),
+        players: S.players.map(p => ({ id: p.id, name: p.name, seat: p.seat, score: p.score, ready: !!p.ready, alive: !!p.alive, outOrder: p.outOrder || 0, inRound: !!p.inRound, left: !!p.left, bot: !!p.bot, host: p.id === S.hostId })),
         rank: S.rank.slice(), tl: Math.round(timeLeftNow()),
         balls: Array.from(S.dispBalls.entries()).map(([id, p]) => ({ id, x: +p.x.toFixed(1), y: +p.y.toFixed(1) })),
         brokers: Array.from(NET.clients.values()).filter(r => r.ok).map(r => r.name),
@@ -2618,7 +2780,13 @@ window.__cp = {
         camY: +(S.cam.y || 0).toFixed(2), viewH: +(S.viewH || 0).toFixed(1), camMode: S.cam.mode,
         scale: S.lay ? +(S.lay.scale || 0).toFixed(3) : 0,
         tau: +roundTau(performance.now()).toFixed(2),
-        lastHit: S.lastHit ? { by: S.lastHit.by, pid: S.lastHit.pid, ix: S.lastHit.ix, iy: S.lastHit.iy, t: Math.round(S.lastHit.t) } : null
+        lastHit: S.lastHit ? { by: S.lastHit.by, pid: S.lastHit.pid, ix: S.lastHit.ix, iy: S.lastHit.iy, t: Math.round(S.lastHit.t) } : null,
+        lastHitFx: S.lastHitFx ? { by: S.lastHitFx.by, target: S.lastHitFx.target, p: S.lastHitFx.p, t: S.lastHitFx.t } : null,
+        botHits: HOST.botHits || 0,
+        attackAlert: S.attackAlert ? { by: S.attackAlert.by, name: S.attackAlert.name, text: S.attackAlert.text, t: S.attackAlert.t } : null,
+        attackBannerVisible: !!(attackBannerEl && !attackBannerEl.hidden && attackBannerEl.classList.contains('show')),
+        attackFlashOn: !!(attackFlashEl && attackFlashEl.classList.contains('on')),
+        alertRings: S.fx.filter(f => f.k === 'alertRing').length
       };
     },
     simBalls() {
@@ -2642,6 +2810,17 @@ window.__cp = {
       const b = HOST.sim.balls.find(x => x.pid === pid); if (!b) return false;
       applyHitToBall(S.myId, b, ix, iy); return true;
     },
+    /* 테스트용: 봇이 특정 공을 치게 한다 (applyHitToBall 경로 그대로) */
+    botHit(botPid, targetPid, ix, iy) {
+      if (!S.isHost || !HOST.sim) return false;
+      const bp = findP(botPid); if (!bp || !bp.bot) return false;
+      const tb = HOST.sim.balls.find(x => x.pid === targetPid); if (!tb) return false;
+      HOST.botHits = (HOST.botHits || 0) + 1;
+      applyHitToBall(botPid, tb, ix != null ? ix : 24, iy != null ? iy : 34); return true;
+    },
+    addBot() { return hostAddBot(); },
+    removeBot(id) { return hostRemoveBot(id); },
+    botPickImpulse,
     /* 자연 낙하 테스트: 방장 물리만으로 n개 공을 굴려 아웃까지 걸리는 시간과 끼임 여부를 잰다 */
     fastFall(n, maxSec, seed) {
       n = Math.max(1, n || 1); maxSec = maxSec || 120;

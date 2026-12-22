@@ -1,4 +1,4 @@
-/* 핀볼 배틀 — 다크 아케이드 · 네온 메탈 (v1.1.1) */
+/* 햅틱볼 — 다크 아케이드 · 네온 메탈 (v1.3.0) */
 :root{
   --bg0:#070A12; --bg1:#0B0F1A; --bg2:#121829;
   --panel:rgba(20,27,45,.86); --panel2:rgba(30,40,68,.72);
@@ -264,6 +264,17 @@ ul{list-style:none;}
 .badge.ready{background:linear-gradient(180deg,#5BF0C2,#24C695); color:#04241B;}
 .badge.wait{background:rgba(255,255,255,.08); color:var(--ink2);}
 .p-score{flex:0 0 auto; font-size:12.5px; font-weight:900; color:var(--coral); min-width:0;}
+/* ===== AI 봇 (v1.3.0) ===== */
+.p-row.bot{background:rgba(16,24,44,.72); border-style:dashed; border-color:rgba(167,139,250,.38);}
+.p-row.bot .p-name{color:#E9E2FF;}
+.badge.bot{background:rgba(167,139,250,.2); color:#D8CCFF; border:1px solid rgba(167,139,250,.45);}
+.p-x{
+  flex:0 0 auto; width:28px; height:28px; padding:0; border-radius:50%;
+  border:1px solid rgba(255,94,108,.6); background:rgba(255,94,108,.16); color:#FFB3BA;
+  font-size:13px; font-weight:900; line-height:1; display:inline-flex; align-items:center; justify-content:center;
+}
+.p-x:active{background:rgba(255,94,108,.36); transform:scale(.94);}
+.add-bot-btn{align-self:center; min-width:160px; border-color:rgba(167,139,250,.55); color:#EDE6FF; background:rgba(167,139,250,.12);}
 .waiting-banner{margin-top:8px; padding:10px; border-radius:12px; background:rgba(255,94,108,.16); border:1px solid rgba(255,94,108,.4); color:#FFB3BA; text-align:center; font-size:13px; font-weight:900;}
 
 .lobby-actions{display:flex; flex-direction:column; gap:9px; padding-bottom:8px;}
@@ -363,6 +374,25 @@ ul{list-style:none;}
 .rank-row.out{opacity:.78;}
 .result-btns{display:flex; flex-direction:column; gap:8px;}
 .result-hint{font-size:12px; font-weight:800; color:var(--muted); margin-top:8px;}
+
+/* ===== 내 공 피격 알림 (v1.3.0) ===== */
+#attackFlash{
+  position:fixed; inset:0; z-index:70; pointer-events:none; opacity:0; border-radius:14px;
+  box-shadow:inset 0 0 0 3px rgba(255,94,108,.95), inset 0 0 34px 8px rgba(255,94,108,.55), inset 0 0 90px rgba(255,77,94,.26);
+}
+#attackFlash.on{animation:attackFlash .32s ease-out;}
+@keyframes attackFlash{0%{opacity:0;}15%{opacity:1;}55%{opacity:.72;}100%{opacity:0;}}
+.attack-banner{
+  position:fixed; left:50%; top:calc(94px + var(--safe-t)); z-index:75; pointer-events:none;
+  transform:translate(-50%,-8px); max-width:calc(100vw - 24px);
+  padding:10px 16px; border-radius:999px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  background:linear-gradient(180deg, rgba(64,14,24,.96), rgba(34,8,15,.96));
+  border:1.5px solid rgba(255,94,108,.85); color:#FFE6E9; font-size:14px; font-weight:900; letter-spacing:-.2px;
+  box-shadow:0 8px 26px rgba(0,0,0,.55), 0 0 22px rgba(255,94,108,.45);
+  opacity:0; transition:opacity .18s ease, transform .18s ease;
+}
+.attack-banner.show{opacity:1; transform:translate(-50%,0);}
+.attack-banner.fade{opacity:0; transform:translate(-50%,-6px); transition:opacity .34s ease, transform .34s ease;}
 
 /* ===== toast & modal ===== */
 .toast{

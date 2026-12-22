@@ -4,21 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>복불복 미니게임 — 핀볼 배틀 · 병뚜껑 컬링</title>
-<meta name="description" content="친구들과 링크 하나로 바로 한 판! 핀볼 배틀 · 병뚜껑 컬링 — 설치·가입 없이 이름만 넣고 참여하는 복불복 멀티 미니게임 아케이드">
+<title>복불복 미니게임 — 햅틱볼 · 병뚜껑 컬링 · 실시간 알까기</title>
+<meta name="description" content="친구들과 링크 하나로 바로 한 판! 햅틱볼 · 병뚜껑 컬링 · 실시간 알까기 — 설치·가입 없이 이름만 넣고 참여하는 복불복 멀티 미니게임 아케이드">
 <meta name="theme-color" content="#0B0F1A">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="복불복 미니게임">
 <meta property="og:title" content="복불복 미니게임 — 같이 하자!">
-<meta property="og:description" content="핀볼 배틀 · 병뚜껑 컬링! 링크 하나로 친구들과 바로 한 판 — 설치·가입 없이 이름만 넣고 참여">
-<meta property="og:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/games/og.png?v=2">
+<meta property="og:description" content="햅틱볼 · 병뚜껑 컬링 · 실시간 알까기! 링크 하나로 친구들과 바로 한 판 — 설치·가입 없이 이름만 넣고 참여">
+<meta property="og:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/games/og.png?v=3">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://dlrtn104-lang.github.io/chicksplit-privacy/games/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="복불복 미니게임 — 같이 하자!">
-<meta name="twitter:description" content="핀볼 배틀 · 병뚜껑 컬링! 링크 하나로 친구들과 바로 한 판">
-<meta name="twitter:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/games/og.png?v=2">
+<meta name="twitter:description" content="햅틱볼 · 병뚜껑 컬링 · 실시간 알까기! 링크 하나로 친구들과 바로 한 판">
+<meta name="twitter:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/games/og.png?v=3">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230B0F1A'/%3E%3Ccircle cx='50' cy='50' r='34' fill='none' stroke='%234CC9FF' stroke-width='5'/%3E%3Ccircle cx='50' cy='50' r='22' fill='%23FFD24C'/%3E%3Ccircle cx='42' cy='42' r='7' fill='%23FFF6C9'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -135,6 +135,7 @@ h1,h2,h3,p{margin:0; padding:0;}
 .game-card:active{transform:scale(.985);}
 .game-card[data-gid="pinball"]{ --accent:#4CC9FF; --accent2:#FFD24C; --ghost:rgba(76,201,255,.22); }
 .game-card[data-gid="curling"]{ --accent:#FF5E6C; --accent2:#A78BFA; --ghost:rgba(255,94,108,.20); }
+.game-card[data-gid="alkkagi"]{ --accent:#FFD24C; --accent2:#4CC9FF; --ghost:rgba(255,210,76,.18); }
 .game-card .gc-art{
   flex:0 0 auto; width:76px; height:76px; border-radius:20px; position:relative; overflow:hidden;
   background:radial-gradient(circle at 30% 22%, #22345A 0%, #0A1020 70%);
@@ -233,7 +234,7 @@ h1,h2,h3,p{margin:0; padding:0;}
 
   <div class="sec-head">
     <div class="sec-title"><span class="dot"></span>미니게임 고르기</div>
-    <span class="sec-count" id="gameCount">2 GAMES</span>
+    <span class="sec-count" id="gameCount">3 GAMES</span>
   </div>
   <main class="game-list" id="gameList" aria-label="미니게임 목록"></main>
 
@@ -265,17 +266,17 @@ h1,h2,h3,p{margin:0; padding:0;}
 (() => {
   'use strict';
   const SITE_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/games/';
-  const SHARE_TEXT = '🎮 복불복 미니게임 같이 하자!\n핀볼 배틀 · 병뚜껑 컬링 — 링크만 누르면 이름만 넣고 바로 참여!';
+  const SHARE_TEXT = '🎮 복불복 미니게임 같이 하자!\n햅틱볼 · 병뚜껑 컬링 · 실시간 알까기 — 링크만 누르면 이름만 넣고 바로 참여!';
   const IS_APP = location.hostname === 'appassets.androidplatform.net' || !!window.LuckyBridge;
 
   /* ★ 게임 추가는 이 배열에 항목 하나만 넣으면 카드·링크가 자동 생성된다 */
   const GAMES = [
     {
       id: 'pinball',
-      title: '핀볼 배틀',
-      kicker: 'PINBALL BATTLE',
-      desc: '손가락으로 공을 쳐내는 멀티 핀볼! 장애물 10구간을 뚫고 마지막까지 살아남아라.',
-      meta: ['2~8명', '2분 30초', '10구간 장애물'],
+      title: '햅틱볼',
+      kicker: 'HAPTIC BALL',
+      desc: '손가락으로 공을 쳐내는 멀티 햅틱볼! 매 판 랜덤 장애물 맵을 뚫고 마지막까지 살아남아라. AI 봇과도 한 판!',
+      meta: ['2~8명 · 봇', '랜덤 맵', '2분 30초'],
       live: true,
       appHref: 'pinball/index.html',
       webHref: '../pinball/'
@@ -284,11 +285,21 @@ h1,h2,h3,p{margin:0; padding:0;}
       id: 'curling',
       title: '병뚜껑 컬링',
       kicker: 'CAP CURLING',
-      desc: '병뚜껑을 튕겨 하우스 한가운데로! 뒤에서 날려 쳐낼 수 있어요 · 3판 2선승.',
-      meta: ['2~8명', '3판 2선승', '순서 뽑기'],
+      desc: '병뚜껑을 튕겨 하우스 한가운데로! 움직이는 바를 넘겨 쳐낼 수 있어요 · 3판 2선승.',
+      meta: ['2~8명', '3판 2선승', '움직이는 바'],
       live: true,
       appHref: 'curling/index.html',
       webHref: '../curling/'
+    },
+    {
+      id: 'alkkagi',
+      title: '실시간 알까기',
+      kicker: 'REALTIME ALKKAGI',
+      desc: '턴 없이 실시간으로! 청(楚) vs 적(漢)으로 나눠 장기말을 쳐서 상대 말을 모두 판 밖으로 떨어뜨려라. 떨어진 말은 포로석에 차곡차곡!',
+      meta: ['청 vs 적', '턴 없음', '포로석'],
+      live: true,
+      appHref: 'alkkagi/index.html',
+      webHref: '../alkkagi/'
     }
   ];
 
@@ -320,6 +331,21 @@ h1,h2,h3,p{margin:0; padding:0;}
       <circle cx="32" cy="32" r="13.5" fill="url(#ccGold)"/>
       <circle cx="32" cy="32" r="8" fill="none" stroke="#FF5E6C" stroke-width="2.2" opacity=".85"/>
       <ellipse cx="27" cy="26.5" rx="4.2" ry="2.6" fill="#fff" opacity=".9" transform="rotate(-24 27 26.5)"/>
+    </svg>`,
+    alkkagi: `<svg viewBox="0 0 64 64" aria-hidden="true">
+      <defs>
+        <radialGradient id="akBlue" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#D7F3FF"/><stop offset=".45" stop-color="#4CC9FF"/><stop offset="1" stop-color="#0D4C86"/></radialGradient>
+        <radialGradient id="akRed" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#FFD2D6"/><stop offset=".45" stop-color="#FF5E6C"/><stop offset="1" stop-color="#8E1E2E"/></radialGradient>
+      </defs>
+      <rect x="7" y="11" width="50" height="42" rx="6" fill="#1C1408" stroke="#FFD24C" stroke-width="2" opacity=".95"/>
+      <path d="M32 12V52 M8 32H56" stroke="#FFD24C" stroke-width="1.1" opacity=".4"/>
+      <path d="M24 22h16v20H24z" fill="none" stroke="#FFD24C" stroke-width=".9" opacity=".35"/>
+      <circle cx="22" cy="24" r="10.5" fill="url(#akBlue)" stroke="#D7F3FF" stroke-width="1.3"/>
+      <text x="22" y="28.2" font-size="11" font-weight="900" text-anchor="middle" fill="#062238" font-family="Noto Sans CJK KR,Malgun Gothic,sans-serif">楚</text>
+      <circle cx="42" cy="40" r="10.5" fill="url(#akRed)" stroke="#FFD2D6" stroke-width="1.3"/>
+      <text x="42" y="44.2" font-size="11" font-weight="900" text-anchor="middle" fill="#FFF3E0" font-family="Noto Sans CJK KR,Malgun Gothic,sans-serif">漢</text>
+      <circle cx="49" cy="18" r="4.2" fill="#FF5E6C" opacity=".75"/>
+      <circle cx="15" cy="46" r="4.2" fill="#4CC9FF" opacity=".75"/>
     </svg>`
   };
 
