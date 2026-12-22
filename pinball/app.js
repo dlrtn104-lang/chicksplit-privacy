@@ -32,9 +32,9 @@
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.1.4';
+const VERSION = '1.1.5';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/';
-const W = 100, H = 720, R = 4.86, G = 90, MAXSP = 205, HIT_MAXSP = 240;
+const W = 100, H = 720, R = 4.86, G = 90, MAXSP = 205, HIT_MAXSP = 210;
 const ROUND_MS = 150000, CD_GO = 3000, CD_TOTAL = 3600, SNAP_MS = 62;
 const MAX_PLAYERS = 8;
 const MIN_VIEW_H = 150;      // 추적 카메라에서 데스크톱·가로 화면이 과도하게 확대되지 않도록 하는 최소 보이는 세로(월드 단위)
@@ -1096,11 +1096,11 @@ function outBall(ball, now) {
   onRosterChanged();
 }
 function applyHitToBall(byId, ball, ix, iy) {
-  ix = clamp(+ix || 0, -135, 135);
-  iy = clamp(+iy || 0, -45, 205);
+  ix = clamp(+ix || 0, -95, 95);
+  iy = clamp(+iy || 0, -30, 145);
   S.lastHit = { by: byId, pid: ball.pid, ix: r1(ix), iy: r1(iy), t: performance.now() };
   ball.vx += ix; ball.vy += iy;
-  ball.hitBoostUntil = performance.now() + 1200; // 타격 직후 1.2초간 최대 240까지 시원하게
+  ball.hitBoostUntil = performance.now() + 800; // 타격 직후 최대 210으로 부드럽게 제한
   const sp = Math.hypot(ball.vx, ball.vy);
   if (sp > HIT_MAXSP) { ball.vx *= HIT_MAXSP / sp; ball.vy *= HIT_MAXSP / sp; }
   ball.lastTouchBy = byId;
@@ -1526,13 +1526,13 @@ function nearestBallAt(x, y, maxD) {
 }
 function computeImpulse(dx, dy, dtMs) {
   const len = Math.hypot(dx, dy);
-  if (len < 3) return { ix: 0, iy: 45, power: 0.28 }; // 짧게 톡 — 중간 세기
+  if (len < 3) return { ix: 0, iy: 30, power: 0.24 }; // 짧게 톡 — 부드럽게
   const dt = Math.max(0.03, dtMs / 1000);
   const speed = len / dt;
   const factor = clamp(0.75 + speed / 700, 0.8, 1.35);
-  let ix = dx * 1.38 * factor;
-  let iy = 40 + dy * 1.65 * factor;
-  ix = clamp(ix, -135, 135); iy = clamp(iy, -45, 205);
+  let ix = dx * 0.90 * factor;
+  let iy = 24 + dy * 1.05 * factor;
+  ix = clamp(ix, -95, 95); iy = clamp(iy, -30, 145);
   return { ix, iy, power: Math.min(1, Math.hypot(ix, iy) / 190) };
 }
 function fireHit(targetPid, tx, ty, imp) {
