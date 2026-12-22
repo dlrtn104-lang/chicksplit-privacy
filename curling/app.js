@@ -1,5 +1,5 @@
 /* ============================================================
-   병뚜껑 컬링 (CAP CURLING) — app.js (v1.1.0)
+   병뚜껑 컬링 (CAP CURLING) — app.js (v1.2.0)
    서버 없이 공개 MQTT-over-WSS 릴레이(mesh)로 방을 동기화한다.
    방장(방을 만든 사람)이 병뚜껑 물리(발사·탄성 충돌·마찰 감속·판 밖 낙하)를
    돌리고 16Hz 스냅샷을 publish하면, 참가자들은 보간해서 그리고 자기 턴에
@@ -20,12 +20,16 @@
      도착지점 예측(정지점 링·도착 안내·경고 문구) 완전 삭제(짧은 방향 화살표 + 세기%만),
      부드러운 카메라 추적(추적/전체 토글 + 미니맵), 4면(위·아래·좌·우) 테이블 낙 OUT,
      좌우 왕복 메탈 슬라이딩 바 2개(경과시간 tau의 순수 함수로 동기화, 벨트 접선 임펄스)
+   - v1.2.0 (로비 봇 추가/제거 · 멀티 혼합): 방장이 로비에서 [+ 봇 추가]/[✕]로 봇을 넣고 뺀다
+     (최대 8명, 봇은 항상 자동 레디 ✓, 방장·게스트 화면에 즉시 동기화). 사람 1명 + 봇 1명 이상이면
+     바로 시작 가능. 봇 차례엔 0.9~1.5초 뒤 슬라이딩 바를 피해 발사(방장 시뮬레이션 → 게스트 동기화),
+     2판부터 꼴찌가 봇이면 약 1.0초 뒤 봇이 자동으로 순서를 정해 게임이 멈추지 않는다.
    ============================================================ */
 (() => {
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/curling/';
 const TOPIC_BASE = 'capcurl/v1/';
 
@@ -68,6 +72,18 @@ const COLORS = [
   { id: 5, name: '바이올렛', bg: '#A78BFA', hi: '#E5DBFF', dark: '#432A99' },
   { id: 6, name: '오렌지',  bg: '#FFA24C', hi: '#FFDFBC', dark: '#8A4A10' },
   { id: 7, name: '라임',    bg: '#B6F35C', hi: '#E9FFC7', dark: '#4F820D' }
+];
+
+/* 로비 봇 로스터 — 방장이 추가/제거 (봇 알파·베타·감마…) */
+const BOT_DEFS = [
+  { id: 'bot-a', name: '봇 알파' },
+  { id: 'bot-b', name: '봇 베타' },
+  { id: 'bot-c', name: '봇 감마' },
+  { id: 'bot-d', name: '봇 델타' },
+  { id: 'bot-e', name: '봇 엡실론' },
+  { id: 'bot-f', name: '봇 제타' },
+  { id: 'bot-g', name: '봇 에타' },
+  { id: 'bot-h', name: '봇 세타' }
 ];
 
 const GAMES = [
@@ -394,8 +410,8 @@ function startSolo() {
   const bc = [1, 2, 3, 4, 5, 6, 7, 0].filter(c => c !== S.myColor).slice(0, 2);
   S.players = [
     newPlayerObj(S.myId, S.myName, S.myColor, 0, { ready: true, inM: true }),
-    newPlayerObj('bot-a', '봇 알파', bc[0], 1, { ready: true, bot: true, inM: true }),
-    newPlayerObj('bot-b', '봇 베타', bc[1], 2, { ready: true, bot: true, inM: true })
+    newPlayerObj(BOT_DEFS[0].id, BOT_DEFS[0].name, bc[0], 1, { ready: true, bot: true, inM: true }),
+    newPlayerObj(BOT_DEFS[1].id, BOT_DEFS[1].name, bc[1], 2, { ready: true, bot: true, inM: true })
   ];
   S.lastSeen[S.myId] = performance.now();
   updateNetPill();
@@ -410,7 +426,7 @@ function soloNewMatch() {
 function hostBeginMatch() {
   if (!S.isHost) return;
   clearTimeout(HOST.botTimer); clearTimeout(HOST.botPickTimer); clearTimeout(HOST.autoTimer);
-  for (const p of S.players) { if (!p.left) { p.wins = 0; p.lastRank = 0; p.inM = true; p.ready = (p.id === S.hostId); } }
+  for (const p of S.players) { if (!p.left) { p.wins = 0; p.lastRank = 0; p.inM = true; p.ready = (p.id === S.hostId) || p.bot; } }
   S.round = 1; S.phase = 'order'; S.orderMode = 'shuffle'; S.orderReady = false; S.orderBy = '';
   S.order = []; S.turnIdx = 0; S.caps = []; S.moving = false; S.snaps = [];
   S.roundRank = []; S.roundWinner = null; S.roundLast = null; S.matchOver = false; S.finalRank = [];
@@ -445,7 +461,7 @@ function hostApplyOrderPick(order, byId) {
   bcastState(); onRosterChanged();
 }
 
-/* 봇이 꼴찌인 경우(혼자 테스트) 자동으로 순서 정하기 — 봇은 자기 차례를 마지막으로 둔다(유리하니까) */
+/* 봇이 꼴찌인 경우 자동으로 순서 정하기 — 약 1.0초 뒤 봇이 순서를 결정·확정한다(봇은 자기 차례를 마지막으로 둔다) */
 function scheduleBotOrder() {
   clearTimeout(HOST.botPickTimer);
   if (!S.isHost || S.phase !== 'order' || S.orderMode !== 'pick' || S.orderReady) return;
@@ -456,7 +472,7 @@ function scheduleBotOrder() {
     const ids = activePlayers().map(p => p.id).filter(id => id !== S.lastPlaceId);
     ids.push(S.lastPlaceId);
     hostApplyOrderPick(ids, S.lastPlaceId);
-  }, 1300);
+  }, 1000);
 }
 
 function hostNextRound() {
@@ -486,7 +502,7 @@ function hostNewMatch() {
   S.cam.holdUntil = 0; S.cam.lastY = null; S.wasMoving = false;
   clearViewFx(); S.ovOrderKey = ''; S.ovRoundKey = ''; S.turnFlashKey = ''; S.resultKey = '';
   S.players = S.players.filter(p => !p.left);
-  for (const p of S.players) { p.wins = 0; p.lastRank = 0; p.ready = (p.id === S.myId); }
+  for (const p of S.players) { p.wins = 0; p.lastRank = 0; p.ready = (p.id === S.myId) || p.bot; }
   bcastState(); syncScreenFromPhase(); onRosterChanged();
   Sound.ready(true);
 }
@@ -527,7 +543,7 @@ function hostAfterSpawn() {
       if (!S.isHost || S.phase !== 'playing' || S.moving) return;
       if (S.order[S.turnIdx] !== pid) return;
       hostBotFlick(pid);
-    }, 950 + Math.random() * 650);
+    }, 900 + Math.round(Math.random() * 100));   // 계획 시작 0.9~1.0초 + 타이밍 대기(최대 0.5초) = 0.9~1.5초
   } else {
     HOST.autoTimer = setTimeout(() => {
       if (!S.isHost || S.phase !== 'playing' || S.moving) return;
@@ -571,12 +587,37 @@ function hostAutoFlick(pid) {
   hostApplyFlick(pid, dx / d * v, dy / d * v);
 }
 
-/* 봇: 하우스에 들어가 있는 상대가 있으면 쳐내기, 아니면 하우스로 드로우(약간의 실수 포함) */
+/* 봇 타이밍 계산: 이 샷이 좌우 슬라이딩 바를 얼마나 여유롭게 지나가는지(유닛, >0이면 안 부딪힘) */
+function botBarClearance(x0, y0, vx, vy, tau0) {
+  let x = x0, y = y0, sp = Math.hypot(vx, vy), t = 0;
+  const h = 0.008;
+  let minD = 999;
+  while (sp > STOP_V && t < 5) {
+    const ns = sp - DECEL * h;
+    if (ns <= STOP_V) break;
+    const k = ns / sp; vx *= k; vy *= k; sp = ns;
+    x += vx * h; y += vy * h; t += h;
+    if (x < -OUT_MARGIN || x > W + OUT_MARGIN || y < -OUT_MARGIN || y > H + OUT_MARGIN) break;
+    for (const b of BARS) {
+      if (Math.abs(y - b.y) > b.h / 2 + R + 12) continue;
+      const bp = barPos(b, tau0 + t);
+      const qx = clamp(x, bp.x - b.w / 2, bp.x + b.w / 2);
+      const qy = clamp(y, b.y - b.h / 2, b.y + b.h / 2);
+      const d = Math.hypot(x - qx, y - qy) - R;
+      if (d < minD) minD = d;
+    }
+  }
+  return minD;
+}
+
+/* 봇: 하우스에 들어가 있는 상대가 있으면 쳐내기, 아니면 하우스로 드로우(약간의 실수 포함).
+   움직이는 슬라이딩 바는 타이밍(최대 0.5초 대기)으로 피해 지나간다 — 방장이 계산해 발사·동기화한다. */
 function hostBotFlick(pid) {
   const cap = capOf(pid); if (!cap || cap.launched) return;
   const foes = S.caps.filter(c => c.alive && c.pid !== pid);
   const distC = c => Math.hypot(c.x - C.x, c.y - C.y);
   const inHouseFoes = foes.filter(c => distC(c) <= HOUSE_R + R).sort((a, b) => distC(a) - distC(b));
+  let vx, vy;
   if (inHouseFoes.length && Math.random() < 0.72) {
     const t = inHouseFoes[0];
     const dx = t.x - cap.x, dy = t.y - cap.y, L = Math.hypot(dx, dy) || 1;
@@ -590,16 +631,31 @@ function hostBotFlick(pid) {
     let v0 = Math.sqrt(vImp * vImp + 2 * DECEL * L);
     v0 *= 0.95 + Math.random() * 0.12;
     v0 = Math.min(v0, MAX_V);
-    let ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.07;
-    hostApplyFlick(pid, Math.cos(ang) * v0, Math.sin(ang) * v0);
-    return;
+    const ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.07;
+    vx = Math.cos(ang) * v0; vy = Math.sin(ang) * v0;
+  } else {
+    // 드로우: 중심까지 거리 +-15 유닛 오차 (긴 테이블 H=230 기준)
+    const dC = Math.hypot(C.x - cap.x, C.y - cap.y) || 1;
+    const want = clamp(dC + (Math.random() * 2 - 1) * 15, 60, 205);
+    const ang = Math.atan2(C.y - cap.y, C.x - cap.x) + (Math.random() - 0.5) * 0.17;
+    const v0 = Math.min(MAX_V * 0.95, Math.sqrt(2 * DECEL * want));
+    vx = Math.cos(ang) * v0; vy = Math.sin(ang) * v0;
   }
-  // 드로우: 중심까지 거리 +-15 유닛 오차 (긴 테이블 H=230 기준)
-  const dC = Math.hypot(C.x - cap.x, C.y - cap.y) || 1;
-  const want = clamp(dC + (Math.random() * 2 - 1) * 15, 60, 205);
-  const ang = Math.atan2(C.y - cap.y, C.x - cap.x) + (Math.random() - 0.5) * 0.17;
-  const v0 = Math.min(MAX_V * 0.95, Math.sqrt(2 * DECEL * want));
-  hostApplyFlick(pid, Math.cos(ang) * v0, Math.sin(ang) * v0);
+  // 슬라이딩 바 타이밍 회피: 지금부터 최대 0.5초 안에서 가장 여유롭게 통과하는 발사 시각을 고른다
+  const tauNow = tauMs(performance.now()) / 1000;
+  let bestDelay = 0, bestScore = -1e9;
+  for (let d = 0; d <= 500; d += 50) {
+    const sc = botBarClearance(cap.x, cap.y, vx, vy, tauNow + d / 1000);
+    if (sc > bestScore) { bestScore = sc; bestDelay = d; }
+    if (sc >= 1.2) { bestDelay = d; break; }
+  }
+  if (bestDelay <= 0) { hostApplyFlick(pid, vx, vy); return; }
+  HOST.botTimer = setTimeout(() => {
+    if (!S.isHost || S.phase !== 'playing' || S.moving) return;
+    if (S.order[S.turnIdx] !== pid) return;
+    const c2 = capOf(pid); if (!c2 || !c2.alive || c2.launched) return;
+    hostApplyFlick(pid, vx, vy);
+  }, bestDelay);
 }
 
 function fallCap(c, now) {
@@ -925,21 +981,32 @@ function renderLobby() {
   lobbyLink.textContent = shareLink().replace(/^https?:\/\//, '');
   rosterCount.textContent = `${S.players.length}/${MAX_PLAYERS}`;
   const inGame = S.phase !== 'lobby';
+  const canEditBots = S.isHost && S.phase === 'lobby';
   rosterList.innerHTML = S.players.map(p => {
     const c = colorOf(p);
-    const isHostP = p.id === S.hostId, isMe = p.id === S.myId;
+    const isMe = p.id === S.myId;
     let badge;
-    if (p.bot) badge = '<span class="badge bot">봇</span>';
+    if (p.bot) badge = '<span class="badge bot">🤖 봇</span><span class="badge ready">자동 레디 ✓</span>';
     else if (inGame && p.inM === false) badge = '<span class="badge wait">다음 게임</span>';
     else if (p.id === S.hostId) badge = '<span class="badge host">👑 방장</span>';
     else badge = p.ready ? '<span class="badge ready">레디 ✓</span>' : '<span class="badge wait">대기 중</span>';
-    return `<div class="p-row ${isMe ? 'me' : ''}">
+    return `<div class="p-row ${isMe ? 'me' : ''} ${p.bot ? 'bot-row' : ''}">
       <span class="p-dot" style="background:${c.bg}"></span>
       <span class="p-name">${esc(p.name)}${isMe ? '<em>나</em>' : ''}</span>
       ${badge}
       ${p.wins ? `<span class="p-score">🏆 ${p.wins}승</span>` : ''}
+      ${(canEditBots && p.bot) ? `<button class="bot-x" type="button" data-botx="${esc(p.id)}" aria-label="${esc(p.name)} 제거" title="봇 제거">✕</button>` : ''}
     </div>`;
   }).join('') || '<div class="lobby-hint">참가자를 기다리는 중…</div>';
+  const bb = $('rosterBotBar');
+  if (bb) {
+    if (canEditBots) {
+      const fullP = S.players.length >= MAX_PLAYERS;
+      bb.hidden = false;
+      bb.innerHTML = `<button id="addBotBtn" class="btn-bot" type="button" ${fullP ? 'disabled' : ''}>${fullP ? '최대 8명 — 봇 추가 불가' : '+ 봇 추가'}</button>`;
+      const ab = $('addBotBtn'); if (ab) ab.onclick = () => { Sound.ensure(); hostAddBot(); };
+    } else { bb.hidden = true; bb.innerHTML = ''; }
+  }
   lobbyGameBanner.hidden = S.phase === 'lobby';
   const lh = $('lobbyHostHint'); if (lh) lh.hidden = !S.isHost;
   renderLobbyActions();
@@ -954,15 +1021,19 @@ function renderLobbyActions() {
   if (S.isHost) {
     const n = S.players.length;
     const waiting = S.players.filter(p => p.id !== S.hostId && !p.left && !p.ready);
+    const botN = S.players.filter(p => p.bot && !p.left).length;
+    const humanGuests = S.players.filter(p => p.id !== S.hostId && !p.left && !p.bot).length;
     const canStart = n >= 2 && waiting.length === 0;
     let startLabel;
     if (n < 2) startLabel = '친구를 기다리는 중…';
     else if (waiting.length === 1) startLabel = `${waiting[0].name} 레디 대기`;
     else if (waiting.length > 1) startLabel = `${waiting[0].name} 등 ${waiting.length}명 레디 대기`;
     else startLabel = '경기 시작 ▶';
-    const hint = n < 2
-      ? '링크를 카톡으로 뿌려 친구를 부르세요! 혼자면 「혼자 테스트 ▶」'
-      : (waiting.length ? `${waiting.map(p => p.name).join(', ')}님이 레디하면 바로 시작할 수 있어요` : '전원 레디 완료! 경기를 시작해요');
+    let hint;
+    if (n < 2) hint = '링크를 카톡으로 뿌려 친구를 부르거나, [+ 봇 추가]로 봇과 바로 시작하세요!';
+    else if (waiting.length) hint = `${waiting.map(p => p.name).join(', ')}님이 레디하면 바로 시작할 수 있어요`;
+    else if (humanGuests === 0 && botN > 0) hint = `사람 1명 + 봇 ${botN}명 — 봇과 바로 시작할 수 있어요!`;
+    else hint = '전원 레디 완료! 경기를 시작해요';
     lobbyActions.innerHTML = `
       <div class="lobby-hint host-auto">👑 방장은 자동 레디 ✓</div>
       <button id="startBtn" class="btn btn-primary btn-xl" type="button" ${canStart ? '' : 'disabled'}>${esc(startLabel)}</button>
@@ -1193,6 +1264,29 @@ function hostRemovePlayer(id) {
   } else {
     S.players.splice(i, 1);
   }
+  bcastState(); onRosterChanged();
+}
+/* 로비 봇 추가/제거 (방장 전용 · 최대 8명) — 봇은 항상 자동 레디 ✓ */
+function hostAddBot() {
+  if (!S.isHost || S.phase !== 'lobby' || S.solo) return;
+  if (S.players.length >= MAX_PLAYERS) { toast('방이 가득 찼어요 (최대 8명)'); return; }
+  const def = BOT_DEFS.find(d => !S.players.some(p => p.id === d.id || normKey(p.name) === normKey(d.name)));
+  if (!def) return;
+  const used = new Set(S.players.map(p => p.color));
+  let col = 1;
+  for (const c of [1, 2, 3, 4, 5, 6, 7, 0]) if (!used.has(c)) { col = c; break; }
+  const seat = S.players.reduce((m, p) => Math.max(m, p.seat), -1) + 1;
+  S.players.push(newPlayerObj(def.id, def.name, col, seat, { ready: true, bot: true, inM: true }));
+  S.lastSeen[def.id] = performance.now();
+  Sound.ensure(); Sound.pop(0.7); vibrate(10);
+  bcastState(); onRosterChanged();
+}
+function hostRemoveBot(id) {
+  if (!S.isHost || S.phase !== 'lobby') return;
+  const i = S.players.findIndex(p => p.id === id && p.bot);
+  if (i < 0) return;
+  S.players.splice(i, 1);
+  Sound.ensure(); Sound.pop(0.5); vibrate(8);
   bcastState(); onRosterChanged();
 }
 function onBye(id) {
@@ -2603,6 +2697,11 @@ if (viewToggle) viewToggle.onclick = (e) => {
 };
 $('makeRoomBtn').onclick = makeRoom;
 $('soloBtn').onclick = startSolo;
+rosterList.addEventListener('click', (e) => {
+  const x = e.target.closest('.bot-x'); if (!x) return;
+  e.preventDefault();
+  if (x.dataset.botx) hostRemoveBot(x.dataset.botx);
+});
 $('joinShareBtn').onclick = doShare;
 $('joinCopyBtn').onclick = doCopy;
 $('lobbyShareBtn').onclick = doShare;
@@ -2654,7 +2753,7 @@ if (S.screen === 'home' && !S.room) showScreen('home');
 /* ---------- debug hooks (테스트용) ---------- */
 window.__cc = {
   VERSION, S, HOST, NET, COLORS, W, H, R, C, HOUSE_R, MID_R, IN_R, BTN_R, LAUNCH, DECEL, MIN_V, MAX_V, MAX_DRAG, MIN_DRAG, MAX_ROUNDS, WINS_NEEDED, TOPIC_BASE, PUBLIC_URL, PUBLIC_URL_FULL: PUBLIC_URL,
-  BARS, BAR_REST, OUT_MARGIN, CAM_HOLD_MS, MIN_VIEW_H, COLS: COLORS,
+  BARS, BAR_REST, OUT_MARGIN, CAM_HOLD_MS, MIN_VIEW_H, COLS: COLORS, BOT_DEFS,
   barPos, tauSec,
   debug: {
     state() {
@@ -2688,6 +2787,10 @@ window.__cc = {
     hostStartPlay() { hostStartPlay(); },
     hostNextRound() { hostNextRound(); },
     hostNewMatch() { hostNewMatch(); },
+    hostAddBot() { hostAddBot(); },
+    hostRemoveBot(id) { hostRemoveBot(id); },
+    hostBotFlick(pid) { hostBotFlick(pid); },
+    botBarClearance,
     hostApplyFlick(pid, vx, vy) { return hostApplyFlick(pid, vx, vy); },
     hostApplyOrderPick(order, byId) { hostApplyOrderPick(order, byId); },
     flickToward(pid, tx, ty, stopDist) {

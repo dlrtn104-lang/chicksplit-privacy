@@ -269,6 +269,14 @@ ul{list-style:none;}
 .badge.wait{background:rgba(255,255,255,.08); color:var(--ink2);}
 .badge.bot{background:rgba(167,139,250,.25); color:#D9CCFF;}
 .p-score{flex:0 0 auto; font-size:12.5px; font-weight:900; color:var(--coral); min-width:0;}
+.roster-botbar{margin-top:8px;}
+.roster-botbar[hidden]{display:none;}
+.btn-bot{display:flex; align-items:center; justify-content:center; gap:6px; width:100%; min-height:44px; padding:8px 12px; border-radius:13px; border:1.5px dashed rgba(167,139,250,.6); background:rgba(167,139,250,.10); color:#D9CCFF; font-size:15px; font-weight:900; letter-spacing:-.1px; transition:transform .06s ease, opacity .15s;}
+.btn-bot:active{transform:translateY(2px); background:rgba(167,139,250,.18);}
+.btn-bot[disabled]{opacity:.45; filter:grayscale(.35); pointer-events:none;}
+.p-row.bot-row{background:rgba(24,20,48,.75); border-color:rgba(167,139,250,.4);}
+.bot-x{flex:0 0 auto; width:30px; height:30px; padding:0; border-radius:50%; border:1px solid rgba(255,94,108,.5); background:rgba(255,94,108,.14); color:#FFB3BA; font-size:13px; font-weight:900; line-height:1; display:inline-flex; align-items:center; justify-content:center;}
+.bot-x:active{transform:scale(.93); background:rgba(255,94,108,.28);}
 .waiting-banner{margin-top:8px; padding:10px; border-radius:12px; background:rgba(255,94,108,.16); border:1px solid rgba(255,94,108,.4); color:#FFB3BA; text-align:center; font-size:13px; font-weight:900;}
 
 .lobby-actions{display:flex; flex-direction:column; gap:9px; padding-bottom:8px;}
