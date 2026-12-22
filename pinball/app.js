@@ -1,5 +1,5 @@
 /* ============================================================
-   핀볼 배틀 — app.js (v1.1.3)
+   핀볼 배틀 — app.js (v1.2.0)
    서버 없이 공개 MQTT-over-WSS 릴레이(mesh)로 방을 동기화한다.
    방장(방을 만든 사람)이 물리 시뮬레이션을 돌리고 16Hz 스냅샷을
    publish하면, 참가자들은 보간해서 그리고 자기 터치를 'hit'로 보낸다.
@@ -27,12 +27,17 @@
      부스트 패드 → 십자(4날) 회전 풍차 → 역회전 대형 풍차 2개 + 슬라이딩 바 2·3 →
      중간 범퍼 클러스터 → 하단 대형 범퍼 트라이앵글 + 촘촘한 핀 밭 + 최종 슬라이딩 바 → OUT
    - ROUND_MS 150000 (2분 30초)
+   - v1.1.4~v1.1.7: 공 크기 4.86 → 3.89, 쳐내기 힘 단계적 하향(톡 30→24, ix ×0.72, iy 19+×0.84, clamp ±76 / -24..116)
+   - v1.2.0: 쳐내기 힘 50% 더 하향(톡 12·0.12, ix ×0.36, iy 10+×0.42, clamp ±38 / -12..58, HIT_MAXSP 205 유지),
+     매 판 랜덤 장애물 맵 — buildMap(mapSeed) 가 mulberry32 PRNG 로 중간 8개 구간(68유닛 × 8)을
+     모듈 풀 10종에서 셔플·좌우 반전·속도·위상 변형해 배치. 방장이 판 시작마다 새 mapSeed 를 뽑아
+     state 메시지로 전파하고, 게스트는 mapSeed 가 바뀌면 즉시 같은 buildMap 으로 동일 맵을 그린다.
    ============================================================ */
 (() => {
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.1.7';
+const VERSION = '1.2.0';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/';
 const W = 100, H = 720, R = 3.89, G = 90, MAXSP = 205, HIT_MAXSP = 205;
 const ROUND_MS = 150000, CD_GO = 3000, CD_TOTAL = 3600, SNAP_MS = 62;
@@ -72,102 +77,205 @@ const HUE = {
 };
 
 /* ---------- MAP (100 x 720) — 10개 플레이 구간 + OUT ----------
-   ① y   0~ 82  상단 핀 밭 (스타트 분산)
-   ② y  82~142  회전 풍차 1 + 좌우 코랄 범퍼
-   ③ y 142~214  V자 깔때기 + 왕복 슬라이딩 바 1
-   ④ y 214~292  중앙 분할 다이아몬드 웨지(좌우 갈림길) + 좌우 소형 풍차 + 핀 미로
-   ⑤ y 292~360  지그재그 경사 램프 1단 + 중앙 핀 + 부스트 패드 2
-   ⑥ y 360~428  지그재그 경사 램프 2단 + 중앙 핀 + 부스트 패드 2
-   ⑦ y 428~496  십자(4날) 회전 풍차 + 경사 램프
-   ⑧ y 496~582  역회전 대형 풍차 2개 + 왕복 슬라이딩 바 2·3
-   ⑨ y 582~636  부스트 패드 2 + 중간 코랄 범퍼 클러스터
-   ⑩ y 636~706  하단 대형 범퍼 트라이앵글 + 촘촘한 핀 밭 + 최종 슬라이딩 바
+   v1.2.0: 매 판 랜덤 장애물 맵 (결정론적 PRNG → 방장·게스트가 같은 mapSeed 로 100% 동일 맵)
+   ① y   0~ 82  상단 스타트 핀 밭 (고정)
+   ②~⑨ y 82~626 8개 랜덤 구간 (68유닛 × 8) — 모듈 풀 10종을 매 판 셔플해서 8종 배치,
+                  각 구간마다 좌우 반전(flip)·회전/왕복 속도(0.82~1.24×)·위상 랜덤
+   ⑩ y 626~706  하단 대형 범퍼 트라이앵글 + 촘촘한 핀 밭 + 최종 슬라이딩 바 (고정)
    ⑪ y 706~720  OUT 거터 4구멍
+   각 모듈의 모든 지오메트리는 자기 구간의 세로 [y0+4, y0+64] 안에 들어가도록 설계 → 어떤 순서로 섞여도 겹치지 않는다.
 */
-const PINS = (() => {
-  const p = [];
-  const small = (x, y, r = 2.3) => p.push({ x, y, r, big: false });
-  const big = (x, y, r = 6.6) => p.push({ x, y, r, big: true });
-  // ① 상단 핀 밭
-  [16, 33, 50, 67, 84].forEach(x => small(x, 34));
-  [24.5, 41.5, 58.5, 75.5].forEach(x => small(x, 50));
-  [16, 33, 50, 67, 84].forEach(x => small(x, 66));
-  // ② 상단 코랄 범퍼 (풍차 1 좌우)
-  big(18, 92, 5.8); big(82, 92, 5.8);
-  // ④ 다이아몬드 웨지 아래 핀 미로
-  small(50, 294, 2.2);
-  // ⑤⑥ 지그재그 램프 사이 중앙 핀
-  small(50, 336); small(50, 400);
-  // ⑨ 중간 코랄 범퍼 클러스터
-  big(28, 612, 6.0); big(72, 612, 6.0); big(50, 628, 6.2);
-  // ⑩ 하단 대형 범퍼 트라이앵글
-  big(50, 650, 6.8); big(28, 666, 5.8); big(72, 666, 5.8);
-  // ⑩ 하단 촘촘한 핀 밭
-  [16, 33, 50, 67, 84].forEach(x => small(x, 682, 2.0));
-  [24.5, 41.5, 58.5, 75.5].forEach(x => small(x, 697, 2.0));
-  return p;
-})();
+const MAP_TOP = 82, MAP_SLOT_H = 68, MAP_SLOTS = 8;
+const MAP_MID_Y0 = MAP_TOP, MAP_BOT_Y0 = MAP_TOP + MAP_SLOT_H * MAP_SLOTS; // 626
+const PINS = [], WALLS = [], MOVERS = [], PADS = [];
 
-/* 정적 경사 벽 / 깔때기 (캡슐 충돌) */
-const WALLS = [
-  // ③ V자 깔때기 (양쪽 벽에서 중앙 배출구로)
-  { ax: 2, ay: 144, bx: 39, by: 186, r: 2.3, e: 0.42, mu: 0.25, hue: 'amber' },
-  { ax: 98, ay: 144, bx: 61, by: 186, r: 2.3, e: 0.42, mu: 0.25, hue: 'amber' },
-  // ④ 중앙 분할 다이아몬드 웨지 (좌우 갈림길)
-  { ax: 50, ay: 214, bx: 14, by: 246, r: 2.2, e: 0.62, mu: 0.2, hue: 'violet' },
-  { ax: 14, ay: 246, bx: 50, by: 278, r: 2.2, e: 0.62, mu: 0.2, hue: 'rose' },
-  { ax: 50, ay: 278, bx: 86, by: 246, r: 2.2, e: 0.62, mu: 0.2, hue: 'violet' },
-  { ax: 86, ay: 246, bx: 50, by: 214, r: 2.2, e: 0.62, mu: 0.2, hue: 'rose' },
-  // ⑤⑥⑦ 지그재그 경사 램프 3단
-  { ax: 4, ay: 300, bx: 62, by: 322, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
-  { ax: 96, ay: 336, bx: 38, by: 358, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
-  { ax: 4, ay: 372, bx: 62, by: 394, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
-  { ax: 96, ay: 400, bx: 38, by: 422, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
-  { ax: 4, ay: 480, bx: 50, by: 500, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' }
+/* 결정론적 PRNG (mulberry32) — 같은 seed → 언제나 같은 맵 */
+function mulberry32(a) {
+  a = a >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function nextMapSeed() {
+  try {
+    if (window.crypto && crypto.getRandomValues) {
+      const a = new Uint32Array(1); crypto.getRandomValues(a);
+      return ((a[0] % 0x7FFFFFFE) + 1) >>> 0;
+    }
+  } catch (e) {}
+  return ((Math.random() * 0x7FFFFFFE) | 0) + 1;
+}
+
+/* 중간 8개 구간에 들어가는 모듈 풀 10종 — c.X(x)=좌우 반전, c.spin/slide 는 속도·위상 자동 적용 */
+const MODULE_NAMES = ['windmill', 'funnel', 'diamond', 'zigzag', 'cross', 'dual', 'cluster', 'maze', 'doublebar', 'gate'];
+const MODULES = [
+  // 0. 대형 회전 풍차 + 좌우 코랄 범퍼
+  function windmill(c) {
+    const dir = c.rng() < 0.5 ? 1 : -1;
+    c.pin(17, 13, 5.6, true); c.pin(83, 13, 5.6, true);
+    c.spin(50, 36, { len: 19.5, r: 2.2, omega: dir * 2.0, e: 0.8, mu: 0.42, hue: c.rng() < 0.5 ? 'coral' : 'violet' });
+    return dir > 0 ? 'cw' : 'ccw';
+  },
+  // 1. V자 깔때기 경사벽 + 슬라이딩 바
+  function funnel(c) {
+    c.wall(2, 7, 38, 41, { r: 2.3, e: 0.42, mu: 0.25, hue: 'amber' });
+    c.wall(98, 7, 62, 41, { r: 2.3, e: 0.42, mu: 0.25, hue: 'amber' });
+    const dir = c.rng() < 0.5 ? 1 : -1;
+    c.slide(50, 56, { half: 12, amp: 20, r: 2.2, omega: dir * 1.6, hue: 'gold' });
+    return dir > 0 ? 'cw' : 'ccw';
+  },
+  // 2. 중앙 다이아몬드 갈림길 웨지 + 양옆 소형 역회전 풍차
+  function diamond(c) {
+    c.wall(50, 7, 14, 34, { r: 2.2, e: 0.62, mu: 0.2, hue: 'violet' });
+    c.wall(14, 34, 50, 60, { r: 2.2, e: 0.62, mu: 0.2, hue: 'rose' });
+    c.wall(50, 60, 86, 34, { r: 2.2, e: 0.62, mu: 0.2, hue: 'violet' });
+    c.wall(86, 34, 50, 7, { r: 2.2, e: 0.62, mu: 0.2, hue: 'rose' });
+    const dir = c.rng() < 0.5 ? 1 : -1;
+    c.spin(14, 51, { len: 7.5, r: 1.8, omega: dir * 3.0, e: 0.8, mu: 0.4, hue: 'rose' });
+    c.spin(86, 51, { len: 7.5, r: 1.8, omega: -dir * 3.0, phase: 1.1, e: 0.8, mu: 0.4, hue: 'rose' });
+    return dir > 0 ? 'cw' : 'ccw';
+  },
+  // 3. 지그재그 경사 램프(좌→우 / 우→좌 랜덤 반전) + 부스트 패드
+  function zigzag(c) {
+    c.wall(4, 12, 66, 28, { r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' });
+    c.wall(96, 40, 34, 56, { r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' });
+    c.pad('a', 84, 12, -118, -24, 4.6);
+    return c.flip ? 'flip' : 'norm';
+  },
+  // 4. 십자(4날) 회전 풍차 + 좌우 가드 핀
+  function cross(c) {
+    const dir = c.rng() < 0.5 ? 1 : -1;
+    c.spin(50, 33, { len: 12, r: 2.0, omega: dir * 2.6, e: 0.8, mu: 0.42, hue: 'cyan' });
+    c.spin(50, 33, { len: 12, r: 2.0, omega: dir * 2.6, phase: Math.PI / 2, e: 0.8, mu: 0.42, hue: 'cyan' });
+    c.pin(10, 14, 2.3); c.pin(10, 50, 2.3); c.pin(90, 14, 2.3); c.pin(90, 50, 2.3);
+    return dir > 0 ? 'cw' : 'ccw';
+  },
+  // 5. 듀얼 역회전 풍차 + 중앙 슬라이딩 바
+  function dual(c) {
+    const dir = c.rng() < 0.5 ? 1 : -1;
+    c.spin(23, 26, { len: 12, r: 2.2, omega: dir * 2.2, e: 0.8, mu: 0.42, hue: 'violet' });
+    c.spin(77, 26, { len: 12, r: 2.2, omega: -dir * 2.2, e: 0.8, mu: 0.42, hue: 'violet' });
+    const sdir = c.rng() < 0.5 ? 1 : -1;
+    c.slide(50, 54, { half: 12, amp: 18, r: 2.1, omega: sdir * 1.9, hue: 'gold' });
+    return (dir > 0 ? 'cw' : 'ccw') + '/' + (sdir > 0 ? 'cw' : 'ccw');
+  },
+  // 6. 코랄 범퍼 클러스터 (삼각 / 다이아 / 아치형)
+  function cluster(c) {
+    const v = Math.floor(c.rng() * 3);
+    c.pin(12, 16, 2.2); c.pin(88, 16, 2.2);
+    if (v === 0) {
+      c.pin(50, 22, 6.2, true); c.pin(28, 42, 5.8, true); c.pin(72, 42, 5.8, true);
+    } else if (v === 1) {
+      c.pin(50, 19, 6.0, true); c.pin(26, 36, 5.8, true); c.pin(74, 36, 5.8, true); c.pin(50, 53, 6.0, true);
+    } else {
+      c.pin(22, 43, 5.6, true); c.pin(35, 26, 5.6, true); c.pin(50, 19, 6.0, true); c.pin(65, 26, 5.6, true); c.pin(78, 43, 5.6, true);
+    }
+    return ['triangle', 'diamond', 'arch'][v];
+  },
+  // 7. 촘촘한 핀 미로 (5-4-5-4 / 스태거드 지그재그)
+  function maze(c) {
+    if (c.rng() < 0.5) {
+      [12, 40].forEach(sy => [16, 33, 50, 67, 84].forEach(x => c.pin(x, sy, 2.0)));
+      [26, 54].forEach(sy => [24.5, 41.5, 58.5, 75.5].forEach(x => c.pin(x, sy, 2.0)));
+      return '5454';
+    }
+    [13, 41].forEach(sy => [8, 31, 54, 77].forEach(x => c.pin(x, sy, 2.0)));
+    [27, 55].forEach(sy => [20, 43, 66, 89].forEach(x => c.pin(x, sy, 2.0)));
+    return 'stagger';
+  },
+  // 8. 더블 왕복 슬라이딩 바 (반대 위상)
+  function doublebar(c) {
+    const dir = c.rng() < 0.5 ? 1 : -1;
+    c.slide(50, 24, { half: 12, amp: 20, r: 2.2, omega: dir * 2.0, hue: 'gold' });
+    c.slide(50, 46, { half: 12, amp: 20, r: 2.2, omega: dir * 2.0, phase: Math.PI, hue: 'cyan' });
+    return dir > 0 ? 'cw' : 'ccw';
+  },
+  // 9. 좌우 사이드 범퍼 게이트 + 중앙 부스트 패드
+  function gate(c) {
+    c.pin(15, 16, 5.8, true); c.pin(15, 46, 5.8, true);
+    c.pin(85, 16, 5.8, true); c.pin(85, 46, 5.8, true);
+    c.pin(50, 12, 2.2);
+    const dir = c.rng() < 0.5 ? 1 : -1;
+    c.pad('c', 50, 32, dir * 108, -22, 4.6);
+    return dir > 0 ? 'padR' : 'padL';
+  }
 ];
 
-/* 움직이는 장애물 — 라운드 경과 시간(tau 초)의 순수 함수로 위치가 결정된다 */
-const MOVERS = [
-  // ② 회전 풍차 1
-  { kind: 'spin',  cx: 50, cy: 118, len: 20, r: 2.2, omega: 2.0,  phase: 0,      e: 0.8, mu: 0.42, hue: 'coral' },
-  // ③ 왕복 슬라이딩 바 1
-  { kind: 'slide', cx: 50, y: 202,  half: 13, amp: 20, r: 2.2, omega: 1.6,  phase: 0,      e: 0.78, mu: 0.5, hue: 'gold' },
-  // ④ 다이아몬드 좌우 소형 풍차 (역회전)
-  { kind: 'spin',  cx: 20, cy: 288, len: 8,  r: 1.8, omega: 3.0,  phase: 0.4,    e: 0.8, mu: 0.4, hue: 'rose' },
-  { kind: 'spin',  cx: 80, cy: 288, len: 8,  r: 1.8, omega: -3.0, phase: 1.1,    e: 0.8, mu: 0.4, hue: 'rose' },
-  // ⑦ 십자(4날) 회전 풍차 — 90° 어긋난 두 날개를 같은 각속도로
-  { kind: 'spin',  cx: 50, cy: 458, len: 12, r: 2.0, omega: 2.6,  phase: 0,      e: 0.8, mu: 0.42, hue: 'cyan' },
-  { kind: 'spin',  cx: 50, cy: 458, len: 12, r: 2.0, omega: 2.6,  phase: Math.PI / 2, e: 0.8, mu: 0.42, hue: 'cyan' },
-  // ⑧ 역회전 대형 풍차 2개
-  { kind: 'spin',  cx: 24, cy: 526, len: 12, r: 2.2, omega: 2.2,  phase: 0,      e: 0.8, mu: 0.42, hue: 'violet' },
-  { kind: 'spin',  cx: 76, cy: 526, len: 12, r: 2.2, omega: -2.2, phase: 0,      e: 0.8, mu: 0.42, hue: 'violet' },
-  // ⑧ 왕복 슬라이딩 바 2·3
-  { kind: 'slide', cx: 50, y: 556, half: 12, amp: 18, r: 2.1, omega: 1.9,  phase: 0,      e: 0.78, mu: 0.5, hue: 'gold' },
-  { kind: 'slide', cx: 50, y: 574, half: 11, amp: 20, r: 2.0, omega: -1.8, phase: Math.PI / 2, e: 0.78, mu: 0.5, hue: 'cyan' },
-  // ⑩ 최종 슬라이딩 바
-  { kind: 'slide', cx: 50, y: 703, half: 11, amp: 18, r: 1.8, omega: 2.4,  phase: 0,      e: 0.78, mu: 0.5, hue: 'coral' }
-];
+/* buildMap(seed) — 시드 하나로 맵 전체(핀·벽·풍차·슬라이딩 바·부스트 패드)를 결정론적으로 다시 만든다 */
+function buildMap(seed) {
+  seed = (seed >>> 0) || 1;
+  const rng = mulberry32(seed);
+  PINS.length = 0; WALLS.length = 0; MOVERS.length = 0; PADS.length = 0;
+  const plan = { seed, order: [], flips: [], speeds: [], variants: [] };
 
-/* 부스트 패드 — 닿으면 위쪽 대각선으로 쏘아 올린다 */
-const PADS = [
-  // ⑤ 지그재그 램프 1단 (오른쪽 램프 위에서 왼쪽으로 쏨 — 착지점이 램프 경사를 타고 흘러내림)
-  { id: 'p1', x: 86, y: 304, r: 4.6, kickX: -118, kickY: -24 },
-  // ⑨ 중간 범퍼 클러스터 위 (구석에서 왼쪽 아래로 — 핑퐁 루프 없음)
-  { id: 'p2', x: 84, y: 590, r: 4.6, kickX: -95, kickY: -24 }
-];
+  // ① 상단 스타트 핀 밭 (고정 — 스타트 분산용)
+  [16, 33, 50, 67, 84].forEach(x => PINS.push({ x, y: 34, r: 2.3, big: false }));
+  [24.5, 41.5, 58.5, 75.5].forEach(x => PINS.push({ x, y: 50, r: 2.3, big: false }));
+  [16, 33, 50, 67, 84].forEach(x => PINS.push({ x, y: 66, r: 2.3, big: false }));
+
+  // ②~⑨ 중간 8개 구간 — 모듈 풀 10종을 셔플해 앞 8종을 랜덤 순서로, 구간마다 좌우 반전·속도·위상 랜덤
+  const pool = MODULES.map((_, i) => i);
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const t = pool[i]; pool[i] = pool[j]; pool[j] = t; }
+  for (let k = 0; k < MAP_SLOTS; k++) {
+    const mi = pool[k];
+    const y0 = MAP_MID_Y0 + k * MAP_SLOT_H;
+    const flip = rng() < 0.5;
+    const speed = 0.82 + rng() * 0.42;
+    const phase = rng() * Math.PI * 2;
+    const tag = 's' + (k + 2);
+    const X = flip ? (x => W - x) : (x => x);
+    const c = {
+      rng, flip, speed, phase, tag, X,
+      pin(x, sy, r, big) { PINS.push({ x: X(x), y: y0 + sy, r: r == null ? 2.3 : r, big: !!big }); },
+      wall(ax, sy1, bx, sy2, o) {
+        WALLS.push({ ax: X(ax), ay: y0 + sy1, bx: X(bx), by: y0 + sy2, r: o.r == null ? 2.3 : o.r, e: o.e == null ? 0.5 : o.e, mu: o.mu == null ? 0.2 : o.mu, hue: o.hue || 'amber' });
+      },
+      spin(cx, sy, o) {
+        MOVERS.push({ kind: 'spin', cx: X(cx), cy: y0 + sy, len: o.len, r: o.r == null ? 2.1 : o.r, omega: o.omega * speed, phase: phase + (o.phase || 0), e: o.e == null ? 0.8 : o.e, mu: o.mu == null ? 0.42 : o.mu, hue: o.hue || 'coral' });
+      },
+      slide(cx, sy, o) {
+        MOVERS.push({ kind: 'slide', cx: X(cx), y: y0 + sy, half: o.half, amp: o.amp, r: o.r == null ? 2.1 : o.r, omega: o.omega * speed, phase: phase + (o.phase || 0), e: o.e == null ? 0.78 : o.e, mu: o.mu == null ? 0.5 : o.mu, hue: o.hue || 'gold' });
+      },
+      pad(name, x, sy, kickX, kickY, r) {
+        PADS.push({ id: tag + name, x: X(x), y: y0 + sy, r: r || 4.6, kickX: flip ? -kickX : kickX, kickY });
+      }
+    };
+    plan.order.push(MODULE_NAMES[mi]);
+    plan.flips.push(flip);
+    plan.speeds.push(Math.round(speed * 100) / 100);
+    plan.variants.push(MODULES[mi](c) || '');
+  }
+
+  // ⑩ 하단 대형 범퍼 트라이앵글 + 촘촘한 핀 밭 + 최종 슬라이딩 바 (고정 — OUT 직전 안정 구간)
+  PINS.push({ x: 50, y: MAP_BOT_Y0 + 16, r: 6.8, big: true });
+  PINS.push({ x: 28, y: MAP_BOT_Y0 + 32, r: 5.8, big: true });
+  PINS.push({ x: 72, y: MAP_BOT_Y0 + 32, r: 5.8, big: true });
+  [16, 33, 50, 67, 84].forEach(x => PINS.push({ x, y: MAP_BOT_Y0 + 45, r: 2.0, big: false }));
+  [24.5, 41.5, 58.5, 75.5].forEach(x => PINS.push({ x, y: MAP_BOT_Y0 + 59, r: 2.0, big: false }));
+  // 최종 슬라이딩 바: 핀 밑면과 바 윗면 사이를 공(지름 7.78)이 충분히 통과하도록 간격 11.2 확보 (끼임 방지)
+  MOVERS.push({ kind: 'slide', cx: 50, y: MAP_BOT_Y0 + 74, half: 11, amp: 18, r: 1.8, omega: 2.4, phase: 0, e: 0.78, mu: 0.5, hue: 'coral' });
+
+  S.mapSeed = seed;
+  S.mapPlan = plan;
+  return plan;
+}
 
 /* 구간별 조명 색 (렌더링용) — 10개 플레이 구간 + OUT */
 const ZONES = [
   { y0: 0,   y1: 82,  top: '#0C1526', bot: '#0F1B30', accent: '#4CC9FF' },
-  { y0: 82,  y1: 142, top: '#14122B', bot: '#1B1638', accent: '#A78BFA' },
-  { y0: 142, y1: 214, top: '#1B140E', bot: '#241A10', accent: '#FFA24C' },
-  { y0: 214, y1: 292, top: '#1A1026', bot: '#261334', accent: '#FF4D8D' },
-  { y0: 292, y1: 360, top: '#0C1B1E', bot: '#0F2529', accent: '#3EE6B0' },
-  { y0: 360, y1: 428, top: '#0E1A2A', bot: '#122138', accent: '#4CC9FF' },
-  { y0: 428, y1: 496, top: '#14122B', bot: '#1D183C', accent: '#A78BFA' },
-  { y0: 496, y1: 582, top: '#1A1126', bot: '#241432', accent: '#FF7AC8' },
-  { y0: 582, y1: 636, top: '#1B140E', bot: '#241A10', accent: '#FFA24C' },
-  { y0: 636, y1: 706, top: '#1A1610', bot: '#242017', accent: '#FFD24C' },
+  { y0: 82,  y1: 150, top: '#14122B', bot: '#1B1638', accent: '#A78BFA' },
+  { y0: 150, y1: 218, top: '#1B140E', bot: '#241A10', accent: '#FFA24C' },
+  { y0: 218, y1: 286, top: '#1A1026', bot: '#261334', accent: '#FF4D8D' },
+  { y0: 286, y1: 354, top: '#0C1B1E', bot: '#0F2529', accent: '#3EE6B0' },
+  { y0: 354, y1: 422, top: '#0E1A2A', bot: '#122138', accent: '#4CC9FF' },
+  { y0: 422, y1: 490, top: '#14122B', bot: '#1D183C', accent: '#A78BFA' },
+  { y0: 490, y1: 558, top: '#1A1126', bot: '#241432', accent: '#FF7AC8' },
+  { y0: 558, y1: 626, top: '#1B140E', bot: '#241A10', accent: '#FFA24C' },
+  { y0: 626, y1: 706, top: '#1A1610', bot: '#242017', accent: '#FFD24C' },
   { y0: 706, y1: 720, top: '#260B12', bot: '#3A0E18', accent: '#FF4D5E' }
 ];
 
@@ -176,7 +284,7 @@ const GAMES = [
   {
     id: 'pinball',
     title: '핀볼 배틀',
-    desc: '회전 풍차·십자 풍차·왕복 바·깔때기 장애물을 뚫고 내려가는 초장거리 멀티 핀볼 · 2~8명',
+    desc: '매 판 랜덤으로 바뀌는 회전 풍차·십자 풍차·왕복 바·깔때기 장애물을 뚫고 내려가는 초장거리 멀티 핀볼 · 2~8명',
     tag: '지금 플레이 가능',
     available: true
   }
@@ -236,6 +344,7 @@ const S = {
   joined: false, joinPending: false, joinT0: 0, joinAttempt: 0,
   isHost: false, hostId: null, term: 0,
   phase: 'lobby', round: 0,
+  mapSeed: 0, mapPlan: null,
   players: [], rank: [],
   timeLeft: ROUND_MS,
   calledAt: Date.now(),
@@ -502,6 +611,7 @@ function soloStartRound() {
   Sound.ensure(); vibrate(20);
   clearTimeout(HOST.cdTimer); HOST.cdTimer = null;
   S.round++; S.phase = 'countdown'; S.rank = []; S.resultKey = '';
+  buildMap(nextMapSeed()); // 매 판 새 랜덤 장애물 맵
   HOST.outN = 0; HOST.finishAt = 0; HOST.sim = null; S.soloResult = null;
   for (const p of S.players) { p.score = 0; p.alive = true; p.inRound = true; p.outOrder = 0; p.ready = true; p.left = false; }
   clearViewFx(); S.cdActive = false; countdown.hidden = true; resultOverlay.hidden = true;
@@ -918,6 +1028,7 @@ function bcastState() {
 function buildState() {
   return {
     t: 'state', id: S.myId, host: S.hostId, term: S.term, phase: S.phase, round: S.round,
+    mapSeed: S.mapSeed >>> 0,
     rank: S.rank.slice(),
     players: S.players.map(p => ({ id: p.id, n: p.name, c: p.color, s: p.score, r: p.ready ? 1 : 0, a: p.alive ? 1 : 0, o: p.outOrder || 0, i: p.inRound ? 1 : 0, st: p.seat, l: p.left ? 1 : 0 }))
   };
@@ -986,6 +1097,7 @@ function hostStartGame() {
   }
   Sound.ensure(); vibrate(20);
   S.round++; S.phase = 'countdown'; S.rank = []; S.resultKey = '';
+  buildMap(nextMapSeed()); // 매 판 새 랜덤 장애물 맵 (state 메시지로 게스트에 전파)
   HOST.outN = 0; HOST.finishAt = 0; HOST.sim = null;
   for (const p of S.players) {
     if (p.left) p.inRound = false;
@@ -1096,8 +1208,8 @@ function outBall(ball, now) {
   onRosterChanged();
 }
 function applyHitToBall(byId, ball, ix, iy) {
-  ix = clamp(+ix || 0, -76, 76);
-  iy = clamp(+iy || 0, -24, 116);
+  ix = clamp(+ix || 0, -38, 38);
+  iy = clamp(+iy || 0, -12, 58);
   S.lastHit = { by: byId, pid: ball.pid, ix: r1(ix), iy: r1(iy), t: performance.now() };
   ball.vx += ix; ball.vy += iy;
   ball.hitBoostUntil = 0;
@@ -1274,6 +1386,8 @@ function onStateMessage(msg) {
   }
   S.hostId = msg.host; S.term = msg.term;
   S.phase = msg.phase || 'lobby'; S.round = msg.round || 0; S.rank = Array.isArray(msg.rank) ? msg.rank.slice() : [];
+  // 방장이 뽑은 mapSeed 가 바뀌면 즉시 같은 buildMap 으로 동일한 랜덤 장애물 맵을 만든다
+  if (msg.mapSeed != null && ((msg.mapSeed >>> 0) !== (S.mapSeed >>> 0) || !S.mapPlan)) buildMap(msg.mapSeed >>> 0);
   const olds = new Map(S.players.map(p => [p.id, p]));
   S.players = (msg.players || []).map(q => {
     const o = olds.get(q.id);
@@ -1526,13 +1640,13 @@ function nearestBallAt(x, y, maxD) {
 }
 function computeImpulse(dx, dy, dtMs) {
   const len = Math.hypot(dx, dy);
-  if (len < 3) return { ix: 0, iy: 24, power: 0.2 }; // 짧게 톡 — 20% 더 부드럽게
+  if (len < 3) return { ix: 0, iy: 12, power: 0.12 }; // v1.2.0: 짧게 톡 — 힘 50% 하향
   const dt = Math.max(0.03, dtMs / 1000);
   const speed = len / dt;
   const factor = clamp(0.75 + speed / 700, 0.8, 1.35);
-  let ix = dx * 0.72 * factor;
-  let iy = 19 + dy * 0.84 * factor;
-  ix = clamp(ix, -76, 76); iy = clamp(iy, -24, 116);
+  let ix = dx * 0.36 * factor;
+  let iy = 10 + dy * 0.42 * factor;
+  ix = clamp(ix, -38, 38); iy = clamp(iy, -12, 58);
   return { ix, iy, power: Math.min(1, Math.hypot(ix, iy) / 190) };
 }
 function fireHit(targetPid, tx, ty, imp) {
@@ -2478,6 +2592,7 @@ window.__pinballGoHome = function () {
 };
 
 /* ---------- init ---------- */
+buildMap(nextMapSeed());
 renderGameList();
 renderCamToggle();
 updateNetPill();
@@ -2486,13 +2601,14 @@ if (S.screen === 'home' && !S.room) showScreen('home');
 
 /* ---------- debug hooks (테스트용) ---------- */
 window.__cp = {
-  VERSION, S, NET, HOST, COLORS, PINS, WALLS, MOVERS, PADS, ZONES, W, H, R, ROUND_MS, MIN_VIEW_H,
+  VERSION, S, NET, HOST, COLORS, PINS, WALLS, MOVERS, PADS, ZONES, W, H, R, ROUND_MS, MIN_VIEW_H, buildMap, MODULE_NAMES, MAP_MID_Y0, MAP_BOT_Y0, MAP_SLOT_H,
   debug: {
     state() {
       return {
         screen: S.screen, room: S.room, solo: !!S.solo, myId: S.myId, name: S.myName, color: S.myColor,
         soloResult: S.soloResult ? { survivedMs: Math.round(S.soloResult.survivedMs), out: !!S.soloResult.out } : null,
         isHost: S.isHost, hostId: S.hostId, term: S.term, phase: S.phase, round: S.round,
+        mapSeed: S.mapSeed, mapOrder: S.mapPlan ? S.mapPlan.order.slice() : null,
         joined: S.joined, joinPending: S.joinPending, cdActive: S.cdActive,
         players: S.players.map(p => ({ id: p.id, name: p.name, seat: p.seat, score: p.score, ready: !!p.ready, alive: !!p.alive, outOrder: p.outOrder || 0, inRound: !!p.inRound, left: !!p.left, host: p.id === S.hostId })),
         rank: S.rank.slice(), tl: Math.round(timeLeftNow()),
@@ -2527,9 +2643,12 @@ window.__cp = {
       applyHitToBall(S.myId, b, ix, iy); return true;
     },
     /* 자연 낙하 테스트: 방장 물리만으로 n개 공을 굴려 아웃까지 걸리는 시간과 끼임 여부를 잰다 */
-    fastFall(n, maxSec) {
+    fastFall(n, maxSec, seed) {
       n = Math.max(1, n || 1); maxSec = maxSec || 120;
+      const prevSeed = S.mapSeed;
       const saved = { phase: S.phase, players: S.players, isHost: S.isHost, joined: S.joined, screen: S.screen, sim: HOST.sim, startedAt: HOST.startedAt, outN: HOST.outN, finishAt: HOST.finishAt, fx: S.fx };
+      if (seed != null) buildMap(seed >>> 0);
+      const planInfo = S.mapPlan ? { seed: S.mapSeed, order: S.mapPlan.order.slice(), flips: S.mapPlan.flips.slice(), speeds: S.mapPlan.speeds.slice(), variants: S.mapPlan.variants.slice() } : null;
       const roster = [];
       for (let i = 0; i < n; i++) roster.push({ id: 'sim' + i, name: 'sim' + i, color: i % COLORS.length, score: 0, ready: false, alive: true, outOrder: 0, seat: i, inRound: true, left: false });
       S.players = roster; S.phase = 'playing'; S.isHost = true; S.joined = false; S.screen = 'sim'; S.fx = [];
@@ -2553,7 +2672,7 @@ window.__cp = {
       }
       const times = Object.keys(outAt).sort((a, b) => outAt[a] - outAt[b]).map(k => outAt[k]);
       const res = {
-        n, maxSec, outCount: times.length, outTimes: times,
+        n, maxSec, plan: planInfo, outCount: times.length, outTimes: times,
         min: times.length ? times[0] : null, max: times.length ? times[times.length - 1] : null,
         avg: times.length ? +(times.reduce((a, b) => a + b, 0) / times.length).toFixed(2) : null,
         stillAlive: HOST.sim.balls.map(b => ({ pid: b.pid, x: +b.x.toFixed(1), y: +b.y.toFixed(1), vx: +b.vx.toFixed(1), vy: +b.vy.toFixed(1) })),
@@ -2562,9 +2681,26 @@ window.__cp = {
       };
       S.phase = saved.phase; S.players = saved.players; S.isHost = saved.isHost; S.joined = saved.joined; S.screen = saved.screen; S.fx = saved.fx;
       HOST.sim = saved.sim; HOST.startedAt = saved.startedAt; HOST.outN = saved.outN; HOST.finishAt = saved.finishAt;
+      if (seed != null && prevSeed) buildMap(prevSeed);
       return res;
     },
-    computeImpulse, normalizeName,
+    /* 현재 맵의 지오메트리 경계·개수 (겹침/구간 이탈 검증용) */
+    mapInfo(seed) {
+      if (seed != null) buildMap(seed >>> 0);
+      const mk = o => ({ minY: +Math.min(o.minY, o.maxY).toFixed(2), maxY: +Math.max(o.minY, o.maxY).toFixed(2) });
+      let pinBounds = { minY: 1e9, maxY: -1e9 }, wallBounds = { minY: 1e9, maxY: -1e9 }, movBounds = { minY: 1e9, maxY: -1e9 }, padBounds = { minY: 1e9, maxY: -1e9 };
+      for (const p of PINS) { pinBounds.minY = Math.min(pinBounds.minY, p.y - p.r); pinBounds.maxY = Math.max(pinBounds.maxY, p.y + p.r); }
+      for (const w of WALLS) { wallBounds.minY = Math.min(wallBounds.minY, w.ay - w.r, w.by - w.r); wallBounds.maxY = Math.max(wallBounds.maxY, w.ay + w.r, w.by + w.r); }
+      for (const m of MOVERS) {
+        if (m.kind === 'spin') { movBounds.minY = Math.min(movBounds.minY, m.cy - m.len - m.r); movBounds.maxY = Math.max(movBounds.maxY, m.cy + m.len + m.r); }
+        else { movBounds.minY = Math.min(movBounds.minY, m.y - m.r); movBounds.maxY = Math.max(movBounds.maxY, m.y + m.r); }
+      }
+      for (const p of PADS) { padBounds.minY = Math.min(padBounds.minY, p.y - p.r); padBounds.maxY = Math.max(padBounds.maxY, p.y + p.r); }
+      return { seed: S.mapSeed, plan: S.mapPlan ? JSON.parse(JSON.stringify(S.mapPlan)) : null,
+        counts: { pins: PINS.length, walls: WALLS.length, movers: MOVERS.length, pads: PADS.length },
+        bounds: { pins: mk(pinBounds), walls: mk(wallBounds), movers: mk(movBounds), pads: mk(padBounds) } };
+    },
+    computeImpulse, normalizeName, stepPhysics, applyHitToBall,
     logs() { return DBG.logs.slice(-60); }
   }
 };
