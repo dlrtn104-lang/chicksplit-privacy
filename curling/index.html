@@ -120,7 +120,8 @@
           <li><span class="r-ico">👆</span><span>내 병뚜껑을 잡고 원하는 방향으로 <b>쓸어서 놓으면</b> 그 방향·세기로 튕겨요</span></li>
           <li><span class="r-ico">🎯</span><span>가운데 원(하우스) 안에서 <b>중심에 더 가까울수록</b> 높은 등수!</span></li>
           <li><span class="r-ico">💥</span><span>먼저 던진 병뚜껑은 <b>그대로 남아요</b> — 뒤에서 날려 <b>쳐내거나 밀어내세요!</b></span></li>
-          <li><span class="r-ico">💧</span><span>판 밖(가장자리·끝)으로 떨어지면 <b class="minus">탈락(최하위)</b>!</span></li>
+          <li><span class="r-ico">💧</span><span>판 밖(위·아래·좌·우 사방)으로 떨어지면 <b class="minus">탈락(최하위)</b>!</span></li>
+          <li><span class="r-ico">⛓️</span><span>긴 레인 중간의 <b>좌우로 움직이는 금속 바 2개</b>를 피해 타이밍에 맞춰 던지세요! 도착 지점은 표시하지 않아요 — <b>순수 감</b>으로!</span></li>
           <li><span class="r-ico">🏆</span><span>1판은 <b>순서 뽑기</b> · 2판부터는 <b>꼴찌가 순서 정하기</b> · <b>3판 2선승</b></span></li>
         </ul>
       </div>
@@ -143,6 +144,7 @@
         <canvas id="board"></canvas>
         <div id="turnFlash" class="turn-flash" hidden><span id="turnFlashTxt">내 차례!</span></div>
         <div id="spectateTag" class="spectate-tag" hidden>관전 중 👀</div>
+        <button id="viewToggle" class="view-toggle" type="button" aria-pressed="false" aria-label="긴 테이블 전체 보기로 전환"><span id="viewToggleTxt">⛶ 전체</span></button>
         <div id="hintBar" class="hint-bar">👆 내 병뚜껑을 잡고 원하는 방향으로 쓸어서 놓으면 그 세기만큼 튕겨요!</div>
       </div>
       <div id="scoreStrip"></div>

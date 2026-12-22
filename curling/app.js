@@ -1,5 +1,5 @@
 /* ============================================================
-   병뚜껑 컬링 (CAP CURLING) — app.js (v1.0.0)
+   병뚜껑 컬링 (CAP CURLING) — app.js (v1.1.0)
    서버 없이 공개 MQTT-over-WSS 릴레이(mesh)로 방을 동기화한다.
    방장(방을 만든 사람)이 병뚜껑 물리(발사·탄성 충돌·마찰 감속·판 밖 낙하)를
    돌리고 16Hz 스냅샷을 publish하면, 참가자들은 보간해서 그리고 자기 턴에
@@ -16,24 +16,37 @@
    - 방장 자동 레디, 링크로 이름만 넣고 입장, 혼자 테스트(봇 2개) 지원.
    - v1.0.1 (복불복 미니게임 통합): 카톡 직접 공유(앱) + 다크 글래스 하단 공유 팝업 시트(웹/카톡 인앱),
      방장 대기 안내, localStorage 방장 백업(2시간), ← 미니게임 홈 네비게이션
+   - v1.1.0 (긴 맵 · 사방 낙하 · 움직이는 장애물 · 예측 제거): 보드 H=140→230,
+     도착지점 예측(정지점 링·도착 안내·경고 문구) 완전 삭제(짧은 방향 화살표 + 세기%만),
+     부드러운 카메라 추적(추적/전체 토글 + 미니맵), 4면(위·아래·좌·우) 테이블 낙 OUT,
+     좌우 왕복 메탈 슬라이딩 바 2개(경과시간 tau의 순수 함수로 동기화, 벨트 접선 임펄스)
    ============================================================ */
 (() => {
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/curling/';
 const TOPIC_BASE = 'capcurl/v1/';
 
-/* 보드(월드) 좌표: W x H, 하우스 중심 C, 시작존 LAUNCH */
-const W = 100, H = 140, R = 4.6;
-const C = { x: 50, y: 40 };
+/* 보드(월드) 좌표: W x H, 하우스 중심 C, 시작존 LAUNCH — v1.1.0 긴 테이블 (100 x 230) */
+const W = 100, H = 230, R = 4.6;
+const C = { x: 50, y: 42 };
 const HOUSE_R = 22, MID_R = 14, IN_R = 7, BTN_R = 2.6;
-const LAUNCH = { x: 50, y: 126 };
-const DECEL = 90;        // 마찰 감속(유닛/초^2) — 일정한 감속 → 정지 거리 = v^2 / (2*DECEL)
-const MIN_V = 55, MAX_V = 168;
+const LAUNCH = { x: 50, y: 210 };
+const DECEL = 70;        // 마찰 감속(유닛/초^2) — 정지 거리 = v^2 / (2*DECEL)
+const MIN_V = 62, MAX_V = 196;       // 재캘리브레이션(H=230): 62~75% 플릭 → 하우스(중심 168유닛) 안착, 82%↑ → 넘어가거나 장애물·옆로 OUT
 const MAX_DRAG = 56, MIN_DRAG = 5;   // 쓸기 길이 → 발사 세기(유닛)
 const STOP_V = 2.2, REST = 0.92;     // 정지 판정 속도 / 병뚜껑 충돌 반발계수
+const BAR_REST = 0.96;               // 슬라이딩 바 반발계수
+const OUT_MARGIN = R * 0.2;          // 4면 낙하: 테이블 밖으로 이만큼 벗어나면 추락
+/* 움직이는 장애물 — 좌우 왕복 메탈 슬라이딩 바 2개 (위치는 경과시간 tau의 순수 함수) */
+const BARS = [
+  { id: 0, y: 150, w: 26, h: 5.2, amp: 33, speed: 1.02, phase: 0.0, col: '#4CC9FF', col2: '#9FE8FF' },
+  { id: 1, y: 105, w: 24, h: 5.2, amp: 35, speed: 1.46, phase: 1.9, col: '#FF7AC8', col2: '#FFC7EC' }
+];
+const CAM_HOLD_MS = 800;             // 정지 후 결과를 보여 주는 시간
+const MIN_VIEW_H = 120;              // 추적 카메라 최소 세로 시야(월드 유닛)
 const MAX_ROUNDS = 3, WINS_NEEDED = 2, MAX_PLAYERS = 8;
 const SNAP_MS = 62;                  // ~16Hz
 const AUTO_TURN_MS = 40000;          // 40초 동안 안 던지면 자동으로 한 번 던짐(방치 방지)
@@ -124,6 +137,7 @@ const S = {
   /* 보기/연출 */
   fx: [], snaps: [], disp: new Map(), trails: new Map(), prevCaps: new Map(), hitCd: new Map(),
   lay: null, dpr: 1, shake: null, lastFlick: null,
+  viewFull: false, cam: { y: null, target: 0, lastY: null, holdUntil: 0 }, wasMoving: false, tauSync: null,
   shuffleAnim: null, shuffleTimer: null, shuffleEndTimer: null,
   editOrder: null, editFor: '',
   fxLog: [],
@@ -132,7 +146,7 @@ const S = {
 };
 S.colorSel = S.profile.color || 0;
 
-const HOST = { lastTick: 0, moveStart: 0, outN: 0, snapSeq: 0, botTimer: null, autoTimer: null, botPickTimer: null, roundEndAt: 0, takeoverTimer: null, lastStateBeat: 0 };
+const HOST = { lastTick: 0, moveStart: 0, outN: 0, snapSeq: 0, botTimer: null, autoTimer: null, botPickTimer: null, roundEndAt: 0, takeoverTimer: null, lastStateBeat: 0, tau0: 0 };
 const NET = { room: null, topic: null, clients: new Map(), token: 0 };
 const JOIN = { helloTimer: null, rehello: null };
 
@@ -152,6 +166,7 @@ const orderOverlay = $('orderOverlay'), orderKicker = $('orderKicker'), orderTit
 const roundOverlay = $('roundOverlay'), roundKicker = $('roundKicker'), roundWinner = $('roundWinner'), roundSub = $('roundSub'), rankList = $('rankList'), roundActions = $('roundActions'), roundHint = $('roundHint');
 const netPill = $('netPill'), netPillTxt = $('netPillTxt'), roomPill = $('roomPill');
 const toastEl = $('toast'), copyModal = $('copyModal'), copyModalText = $('copyModalText');
+const viewToggle = $('viewToggle'), viewToggleTxt = $('viewToggleTxt');
 
 /* ---------- small utilities ---------- */
 let toastTimer = null;
@@ -214,6 +229,19 @@ function activeTurnPid() {
   if (S.phase !== 'playing') return null;
   if (S.turnIdx >= S.order.length) return null;
   return S.order[S.turnIdx] || null;
+}
+
+/* ---------- 공유 경과시간 tau (장애물 동기화용) ---------- */
+function tauMs(now) {
+  if (S.isHost) return HOST.tau0 ? Math.max(0, now - HOST.tau0) : 0;
+  if (S.tauSync) return Math.max(0, S.tauSync.ms + (now - S.tauSync.at));
+  return 0;
+}
+function tauSec(now) { return tauMs(now) / 1000; }
+/* 장애물 위치는 tau의 순수 함수 — 방장·게스트가 같은 tau면 정확히 같은 자리 */
+function barPos(b, tau) {
+  const ph = b.speed * tau + b.phase;
+  return { x: W / 2 + b.amp * Math.sin(ph), vx: b.amp * b.speed * Math.cos(ph) };
 }
 
 /* ---------- sound (WebAudio, first gesture unlock) ---------- */
@@ -387,7 +415,8 @@ function hostBeginMatch() {
   S.order = []; S.turnIdx = 0; S.caps = []; S.moving = false; S.snaps = [];
   S.roundRank = []; S.roundWinner = null; S.roundLast = null; S.matchOver = false; S.finalRank = [];
   S.lastPlaceId = null; S.editOrder = null; S.lastFlick = null;
-  HOST.outN = 0; HOST.roundEndAt = 0; HOST.moveStart = 0;
+  HOST.outN = 0; HOST.roundEndAt = 0; HOST.moveStart = 0; HOST.tau0 = 0; HOST.lastTick = 0;
+  S.cam.holdUntil = 0; S.cam.lastY = null; S.wasMoving = false;
   clearViewFx(); S.ovOrderKey = ''; S.ovRoundKey = ''; S.turnFlashKey = ''; S.resultKey = '';
   bcastState(); syncScreenFromPhase(); onRosterChanged();
 }
@@ -438,7 +467,8 @@ function hostNextRound() {
   S.order = []; S.turnIdx = 0; S.caps = []; S.moving = false; S.snaps = [];
   S.roundRank = []; S.roundWinner = null; S.roundLast = null; S.matchOver = false; S.finalRank = [];
   S.editOrder = null; S.lastFlick = null;
-  HOST.outN = 0; HOST.roundEndAt = 0; HOST.moveStart = 0;
+  HOST.outN = 0; HOST.roundEndAt = 0; HOST.moveStart = 0; HOST.tau0 = 0;
+  S.cam.holdUntil = 0; S.cam.lastY = null; S.wasMoving = false;
   clearViewFx(); S.ovOrderKey = ''; S.ovRoundKey = ''; S.turnFlashKey = ''; S.resultKey = '';
   Sound.pop(); vibrate(10);
   bcastState(); syncScreenFromPhase(); onRosterChanged();
@@ -452,7 +482,8 @@ function hostNewMatch() {
   S.turnIdx = 0; S.caps = []; S.moving = false; S.snaps = [];
   S.roundRank = []; S.roundWinner = null; S.roundLast = null; S.matchOver = false; S.finalRank = [];
   S.lastPlaceId = null; S.editOrder = null; S.lastFlick = null;
-  HOST.outN = 0; HOST.roundEndAt = 0; HOST.moveStart = 0;
+  HOST.outN = 0; HOST.roundEndAt = 0; HOST.moveStart = 0; HOST.tau0 = 0;
+  S.cam.holdUntil = 0; S.cam.lastY = null; S.wasMoving = false;
   clearViewFx(); S.ovOrderKey = ''; S.ovRoundKey = ''; S.turnFlashKey = ''; S.resultKey = '';
   S.players = S.players.filter(p => !p.left);
   for (const p of S.players) { p.wins = 0; p.lastRank = 0; p.ready = (p.id === S.myId); }
@@ -465,6 +496,8 @@ function hostStartPlay() {
   clearTimeout(HOST.botTimer); clearTimeout(HOST.autoTimer);
   S.phase = 'playing'; S.turnIdx = 0; S.caps = []; S.moving = false; S.snaps = [];
   HOST.outN = 0; HOST.roundEndAt = 0; HOST.moveStart = 0; S.lastFlick = null;
+  HOST.tau0 = performance.now();          // 판 시작 = 경과시간 tau 0 (장애물 동기화 기준)
+  S.cam.holdUntil = 0; S.cam.lastY = null; S.wasMoving = false;
   clearViewFx(); S.ovOrderKey = ''; S.ovRoundKey = ''; S.turnFlashKey = ''; S.resultKey = '';
   spawnCap(S.order[0]);
   fxBroadcast({ k: 'go', round: S.round }, false);
@@ -561,9 +594,9 @@ function hostBotFlick(pid) {
     hostApplyFlick(pid, Math.cos(ang) * v0, Math.sin(ang) * v0);
     return;
   }
-  // 드로우: 중심까지 거리 +-11 유닛 오차
+  // 드로우: 중심까지 거리 +-15 유닛 오차 (긴 테이블 H=230 기준)
   const dC = Math.hypot(C.x - cap.x, C.y - cap.y) || 1;
-  const want = clamp(dC + (Math.random() * 2 - 1) * 13, 42, 118);
+  const want = clamp(dC + (Math.random() * 2 - 1) * 15, 60, 205);
   const ang = Math.atan2(C.y - cap.y, C.x - cap.x) + (Math.random() - 0.5) * 0.17;
   const v0 = Math.min(MAX_V * 0.95, Math.sqrt(2 * DECEL * want));
   hostApplyFlick(pid, Math.cos(ang) * v0, Math.sin(ang) * v0);
@@ -573,23 +606,84 @@ function fallCap(c, now) {
   if (!c.alive) return;
   c.alive = false; c.outOrder = ++HOST.outN;
   c.vx = 0; c.vy = 0;
-  const x = clamp(c.x, 3, W - 3), y = clamp(c.y, 3, H - 3);
-  fxBroadcast({ k: 'fall', pid: c.pid, x: r1(x), y: r1(y) }, false);
+  // 4면 어디로 나갔는지에 따른 낙하 방향 (위·아래·좌·우)
+  let dx = 0, dy = 0;
+  if (c.x < 0) dx = -1; else if (c.x > W) dx = 1;
+  if (c.y < 0) dy = -1; else if (c.y > H) dy = 1;
+  if (!dx && !dy) dy = 1;
+  fxBroadcast({ k: 'fall', pid: c.pid, x: r1(clamp(c.x, -4, W + 4)), y: r1(clamp(c.y, -4, H + 4)), dx, dy }, false);
+}
+
+/* 병뚜껑 vs 슬라이딩 바: 최소 밀어내기 + 반발 + 벨트 접선 임펄스 */
+function collideCapBar(c, b, bx, bvx, now) {
+  const x0 = bx - b.w / 2, x1 = bx + b.w / 2, y0 = b.y - b.h / 2, y1 = b.y + b.h / 2;
+  const qx = clamp(c.x, x0, x1), qy = clamp(c.y, y0, y1);
+  const dx = c.x - qx, dy = c.y - qy, d = Math.hypot(dx, dy);
+  let nx, ny, pen;
+  if (d > 1e-6) {
+    if (d >= R) return false;
+    nx = dx / d; ny = dy / d; pen = R - d;
+  } else {
+    // 중심이 바 안에 파고든 경우: 가장 얇은 축으로 밀어낸다
+    const l = c.x - x0, rr = x1 - c.x, t = c.y - y0, bb = y1 - c.y;
+    const m = Math.min(l, rr, t, bb);
+    if (m === l) { nx = -1; ny = 0; pen = l + R; }
+    else if (m === rr) { nx = 1; ny = 0; pen = rr + R; }
+    else if (m === t) { nx = 0; ny = -1; pen = t + R; }
+    else { nx = 0; ny = 1; pen = bb + R; }
+  }
+  // 정지한 병뚜껑이 끼지 않도록 최소 밀어내기
+  c.x += nx * pen; c.y += ny * pen;
+  const rvx = c.vx - bvx, rvy = c.vy;
+  const vn = rvx * nx + rvy * ny;
+  let imp = 0;
+  if (vn < 0) {
+    c.vx -= (1 + BAR_REST) * vn * nx; c.vy -= (1 + BAR_REST) * vn * ny;
+    imp = -vn;
+  }
+  // 벨트 접선 임펄스 — 바가 미끄러지는 방향으로 병뚜껑을 실어 보낸다
+  const tx = -ny, ty = nx;
+  const vt = c.vx * tx + c.vy * ty;
+  const bvt = bvx * tx;
+  const rel = bvt - vt;
+  if (Math.abs(rel) > 3) {
+    const dv = clamp(0.45 * rel, -45, 45);
+    c.vx += dv * tx; c.vy += dv * ty;
+    imp = Math.max(imp, Math.min(60, Math.abs(dv) * 1.4));
+  }
+  if (imp > 4) {
+    c.moved = true;
+    const key = 'bar' + b.id + '|' + c.pid;
+    const last = S.hitCd.get(key) || 0;
+    if (now - last > 150) {
+      S.hitCd.set(key, now);
+      const p = clamp(imp / 130, 0.15, 1);
+      fxBroadcast({ k: 'bar', x: r1(qx + nx * R * 0.2), y: r1(qy + ny * R * 0.2), pid: c.pid, p: r2(p), bi: b.id }, false);
+    }
+  }
+  return true;
 }
 
 function stepCaps(dt, now) {
   const caps = S.caps;
   const sub = Math.max(1, Math.ceil(dt / 0.008)); const h = dt / sub;
+  const tauStart = tauMs(now) / 1000 - dt;
   for (let s = 0; s < sub; s++) {
+    const tau = Math.max(0, tauStart + (s + 1) * h);
+    // 이 서브스텝의 바 위치/속도 (tau의 순수 함수)
+    for (const b of BARS) { const bp = barPos(b, tau); b._x = bp.x; b._vx = bp.vx; }
     for (const c of caps) {
       if (!c.alive) continue;
       const sp = Math.hypot(c.vx, c.vy);
-      if (sp <= STOP_V) { c.vx = 0; c.vy = 0; continue; }
-      const ns = sp - DECEL * h;
-      if (ns <= STOP_V) { c.vx = 0; c.vy = 0; continue; }
-      const k = ns / sp; c.vx *= k; c.vy *= k;
-      c.x += c.vx * h; c.y += c.vy * h;
-      if (c.x < 0 || c.x > W || c.y < 0 || c.y > H) fallCap(c, now);
+      if (sp > STOP_V) {
+        const ns = sp - DECEL * h;
+        if (ns <= STOP_V) { c.vx = 0; c.vy = 0; }
+        else { const k = ns / sp; c.vx *= k; c.vy *= k; c.x += c.vx * h; c.y += c.vy * h; }
+      }
+      // 바는 멈춰 있는 병뚜껑도 칠 수 있다 (충돌은 속도와 무관하게 검사)
+      for (const b of BARS) collideCapBar(c, b, b._x, b._vx, now);
+      // 4면(위·아래·좌·우) 중 어디든 벗어나면 낙하 OUT
+      if (c.alive && (c.x < -OUT_MARGIN || c.x > W + OUT_MARGIN || c.y < -OUT_MARGIN || c.y > H + OUT_MARGIN)) fallCap(c, now);
     }
     for (let i = 0; i < caps.length; i++) for (let j = i + 1; j < caps.length; j++) {
       const a = caps[i], b = caps[j];
@@ -625,7 +719,7 @@ function simTick(now) {
   if (S.phase !== 'playing' || !S.moving) return;
   let dt = (now - HOST.lastTick) / 1000;
   if (!(dt > 0)) { HOST.lastTick = now; return; }
-  if (now - HOST.lastTick > 250) dt = Math.min(0.25, dt); else dt = Math.min(0.05, dt);
+  dt = Math.min(0.25, dt);   // 저프레임에서도 tau(장애물 시계)와 같은 속도로 진행되게 (서브스텝 8ms)
   HOST.lastTick = now;
   stepCaps(dt, now);
   let mv = false;
@@ -1006,6 +1100,7 @@ function onNetMessage(msg) {
     case 'snap':
       if (!S.isHost) {
         if (S.phase !== 'playing') break;
+        if (typeof msg.tau === 'number') S.tauSync = { at: now, ms: msg.tau };
         S.snaps.push({ at: now, c: msg.c || [] });
         if (S.snaps.length > 14) S.snaps.shift();
         S.moving = true;
@@ -1038,7 +1133,7 @@ function buildState() {
   return {
     t: 'state', id: S.myId, host: S.hostId, term: S.term, phase: S.phase, round: S.round,
     om: S.orderMode, ord: S.order.slice(), ordR: S.orderReady ? 1 : 0, ordBy: S.orderBy || '',
-    ti: S.turnIdx, lp: S.lastPlaceId || '', mv: S.moving ? 1 : 0,
+    ti: S.turnIdx, lp: S.lastPlaceId || '', mv: S.moving ? 1 : 0, tau: Math.round(tauMs(performance.now())),
     rr: S.roundRank.slice(), rw: S.roundWinner || '', rl: S.roundLast || '', mo: S.matchOver ? 1 : 0, fr: S.finalRank.slice(),
     caps: S.caps.map(c => ({ i: c.pid, x: r1(c.x), y: r1(c.y), a: c.alive ? 1 : 0, o: c.outOrder || 0 })),
     players: S.players.map(p => ({ id: p.id, n: p.name, c: p.color, w: p.wins || 0, r: p.ready ? 1 : 0, st: p.seat, l: p.left ? 1 : 0, b: p.bot ? 1 : 0, m: p.inM === false ? 0 : 1, rk: p.lastRank || 0 }))
@@ -1120,6 +1215,7 @@ function onStateMessage(msg) {
   const prev = { phase: S.phase, orderReady: S.orderReady, orderBy: S.orderBy, round: S.round, turnIdx: S.turnIdx, moving: S.moving };
   S.hostId = msg.host; S.term = msg.term;
   S.phase = msg.phase || 'lobby'; S.round = msg.round || 0;
+  if (typeof msg.tau === 'number') S.tauSync = { at: performance.now(), ms: msg.tau };
   S.orderMode = msg.om || 'shuffle'; S.order = Array.isArray(msg.ord) ? msg.ord.slice() : [];
   S.orderReady = !!msg.ordR; S.orderBy = msg.ordBy || '';
   S.turnIdx = msg.ti || 0; S.lastPlaceId = msg.lp || null;
@@ -1180,12 +1276,14 @@ function tryTakeover() {
 function becomeHost() {
   if (S.isHost) return;
   clearTimeout(HOST.takeoverTimer); HOST.takeoverTimer = null;
+  const contTau = S.tauSync ? Math.max(0, S.tauSync.ms + (performance.now() - S.tauSync.at)) : 0;
   S.isHost = true; S.hostId = S.myId; S.term = (S.term || 0) + 1;
   S.players = S.players.filter(p => !p.left);
   const mp = findP(S.myId);
   if (mp && S.phase === 'lobby') { mp.ready = true; mp.inM = true; }
   S.lastSeen[S.myId] = performance.now();
   if (S.phase === 'playing') {
+    HOST.tau0 = performance.now() - contTau;   // 장애물 위상 이어가기
     S.caps = S.caps.map(c => ({ pid: c.pid, x: c.x, y: c.y, vx: 0, vy: 0, alive: c.alive, outOrder: c.outOrder || 0, launched: true, moved: false }));
     S.moving = false;
     HOST.outN = S.caps.reduce((m, c) => Math.max(m, c.outOrder || 0), 0);
@@ -1555,13 +1653,27 @@ function applyFx(fx, skipVisual) {
       shakeScreen(now, 0.5 + 1.2 * p, 110 + 70 * p);
     }
     if (fx.a === S.myId || fx.b === S.myId) vibrate(distinctVib(p));
+  } else if (fx.k === 'bar') {
+    /* 슬라이딩 바 충돌 — "깡!" + 네온 스파크 + 진동 */
+    const p = fx.p || 0.4;
+    if (!skipVisual) {
+      S.fx.push({ k: 'ring', x: fx.x, y: fx.y, t0: now, dur: 360, col: '#9FE8FF' });
+      S.fx.push({ k: 'text', text: '깡!', x: fx.x, y: fx.y - 6, t0: now, dur: 540, size: 5.0 + 2.0 * p, col: '#CFF3FF' });
+      spawnParts(fx.x, fx.y, '#7FE3FF', Math.round(9 + 10 * p), p);
+      Sound.clank(p);
+      shakeScreen(now, 0.5 + 1.1 * p, 100 + 60 * p);
+    }
+    if (fx.pid === S.myId) vibrate(distinctVib(p)); else if (p > 0.5) vibrate(10);
   } else if (fx.k === 'fall') {
     const pl = findP(fx.pid);
     if (!skipVisual) {
+      const col = colorOf(pl);
       S.fx.push({ k: 'ring', x: fx.x, y: fx.y, t0: now, dur: 520, col: '#FF5E6C' });
-      spawnParts(fx.x, fx.y, pl ? colorOf(pl).bg : '#FF5E6C', 14, 0.8);
-      pushBanner((pl ? pl.name : '?') + ' 탈락!', '판 밖으로 💧', fx.pid === S.myId, '#FF5E6C');
-      Sound.thud();
+      S.fx.push({ k: 'drop', x: fx.x, y: fx.y, dx: fx.dx || 0, dy: fx.dy || 1, col: pl ? col.bg : '#FF5E6C', hi: pl ? col.hi : '#FFC7CC', t0: now, dur: 640 });
+      spawnParts(fx.x, fx.y, pl ? col.bg : '#FF5E6C', 14, 0.8);
+      pushBanner((pl ? pl.name : '?') + ' 탈락!', '테이블 밖으로 💧', fx.pid === S.myId, '#FF5E6C');
+      Sound.out(1);
+      setTimeout(() => { try { Sound.thud(); } catch (e) {} }, 230);
     }
     if (fx.pid === S.myId) vibrate([60, 40, 100]); else vibrate(20);
   } else if (fx.k === 'house') {
@@ -1597,11 +1709,31 @@ function resizeGame() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const cw = Math.round(rect.width * dpr), ch = Math.round(rect.height * dpr);
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
-  const scale = Math.min(rect.width / W, rect.height / H);
-  const ox = (rect.width - W * scale) / 2;
-  const oy = (rect.height - H * scale) / 2;
-  S.lay = { scale, ox, oy, cssW: rect.width, cssH: rect.height };
+  const full = !!S.viewFull;
+  let scale, ox, oy, viewW, viewH;
+  if (full) {
+    // 전체 보기: 긴 테이블(H=230)을 한눈에 (예전처럼 통짜로 맞춤)
+    scale = Math.min(rect.width / W, rect.height / H);
+    viewW = rect.width / scale; viewH = rect.height / scale;
+    ox = (rect.width - W * scale) / 2; oy = (rect.height - H * scale) / 2;
+  } else {
+    // 추적 보기: 가로는 꽉 차게, 세로는 최소 MIN_VIEW_H 유닛 이상 보이도록
+    scale = Math.min(rect.width / W, rect.height / MIN_VIEW_H);
+    if (rect.height / scale >= H) {
+      // 화면이 아주 길면 테이블 전체가 들어옴 → 전체 보기와 동일
+      scale = Math.min(rect.width / W, rect.height / H);
+      viewW = rect.width / scale; viewH = rect.height / scale;
+      ox = (rect.width - W * scale) / 2; oy = (rect.height - H * scale) / 2;
+    } else {
+      viewW = rect.width / scale; viewH = rect.height / scale;
+      ox = (rect.width - W * scale) / 2; oy = 0;
+    }
+  }
+  const isFull = full || viewH >= H - 0.01;
+  S.lay = { scale, ox, oy, viewW, viewH, cssW: rect.width, cssH: rect.height, full: isFull };
   S.dpr = dpr;
+  if (isFull) S.cam.y = 0;
+  else if (S.cam.y == null) S.cam.y = Math.max(0, H - viewH);
 }
 if (typeof ResizeObserver !== 'undefined') {
   try { new ResizeObserver(() => { if (S.screen === 'game') resizeGame(); }).observe(boardWrap); } catch (e) {}
@@ -1611,8 +1743,11 @@ window.addEventListener('orientationchange', () => { setTimeout(() => { if (S.sc
 
 function evBoardPos(e) {
   const rect = cv.getBoundingClientRect();
-  const lay = S.lay || { scale: 1, ox: 0, oy: 0 };
-  return { x: (e.clientX - rect.left - lay.ox) / lay.scale, y: (e.clientY - rect.top - lay.oy) / lay.scale };
+  const lay = S.lay || { scale: 1, ox: 0, oy: 0, full: true };
+  return {
+    x: (e.clientX - rect.left - lay.ox) / lay.scale,
+    y: (e.clientY - rect.top - lay.oy) / lay.scale + (lay.full ? 0 : (S.cam.y || 0))
+  };
 }
 function canIFlick() {
   if (S.phase !== 'playing' || !S.joined || S.moving) return false;
@@ -1628,12 +1763,6 @@ function computeAim(dx, dy) {
   const dist = v > 0 ? (v * v) / (2 * DECEL) : 0;
   const ux = len > 1e-4 ? dx / len : 0, uy = len > 1e-4 ? dy / len : -1;
   return { len, power, v, dist, ux, uy };
-}
-function rayExit(x, y, ux, uy) {
-  let t = 1e9;
-  if (ux > 1e-6) t = Math.min(t, (W - x) / ux); else if (ux < -1e-6) t = Math.min(t, (0 - x) / ux);
-  if (uy > 1e-6) t = Math.min(t, (H - y) / uy); else if (uy < -1e-6) t = Math.min(t, (0 - y) / uy);
-  return Math.max(0, t);
 }
 function fireFlick(aim) {
   if (!canIFlick()) return;
@@ -1769,13 +1898,13 @@ function drawBoard(ctx, tau) {
   ctx.beginPath(); ctx.moveTo(C.x, C.y + HOUSE_R + 4); ctx.lineTo(C.x, H - 2); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(4, C.y); ctx.lineTo(W - 4, C.y); ctx.stroke();
   ctx.setLineDash([]); ctx.restore();
-  // 호그 라인
+  // 호그 라인 (긴 테이블 H=230 기준: y=128)
   ctx.save();
   ctx.strokeStyle = hexA('#FFD24C', 0.30); ctx.lineWidth = 0.5; ctx.shadowColor = '#FFD24C'; ctx.shadowBlur = 3;
-  ctx.beginPath(); ctx.moveTo(6, 100); ctx.lineTo(W - 6, 100); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(6, 128); ctx.lineTo(W - 6, 128); ctx.stroke();
   ctx.shadowBlur = 0;
   ctx.font = '900 2.3px "Noto Sans KR","Apple SD Gothic Neo",sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = hexA('#FFD24C', 0.45); ctx.fillText('H O G   L I N E', 7, 97.2);
+  ctx.fillStyle = hexA('#FFD24C', 0.45); ctx.fillText('H O G   L I N E', 7, 125.2);
   ctx.restore();
   // 시작존
   ctx.save();
@@ -1784,18 +1913,65 @@ function drawBoard(ctx, tau) {
   ctx.font = '900 2.2px "Noto Sans KR","Apple SD Gothic Neo",sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillStyle = hexA('#9FDFFF', 0.55); ctx.fillText('S T A R T', 21, LAUNCH.y - 10.6);
   ctx.restore();
-  // 판 밖 위험 글로우
+  // 4면(위·아래·좌·우) 판 밖 위험 글로우 — 테이블이 공중에 떠 있는 느낌
   ctx.save();
+  const pulO = 0.5 + 0.2 * Math.sin(tau * 3.2);
   const eg = ctx.createLinearGradient(0, 0, 0, 12); eg.addColorStop(0, 'rgba(255,77,94,.30)'); eg.addColorStop(1, 'rgba(255,77,94,0)');
   ctx.fillStyle = eg; ctx.fillRect(0, 0, W, 12);
-  const eg2 = ctx.createLinearGradient(0, H, 0, H - 9); eg2.addColorStop(0, 'rgba(255,77,94,.22)'); eg2.addColorStop(1, 'rgba(255,77,94,0)');
+  const eg2 = ctx.createLinearGradient(0, H, 0, H - 9); eg2.addColorStop(0, 'rgba(255,77,94,.26)'); eg2.addColorStop(1, 'rgba(255,77,94,0)');
   ctx.fillStyle = eg2; ctx.fillRect(0, H - 9, W, 9);
-  ctx.strokeStyle = hexA('#FF4D5E', 0.5 + 0.2 * Math.sin(tau * 3.2)); ctx.lineWidth = 0.55; ctx.shadowColor = '#FF4D5E'; ctx.shadowBlur = 4;
-  ctx.beginPath(); ctx.moveTo(2, 1.2); ctx.lineTo(W - 2, 1.2); ctx.stroke();
+  const eg3 = ctx.createLinearGradient(0, 0, 8, 0); eg3.addColorStop(0, 'rgba(255,77,94,.26)'); eg3.addColorStop(1, 'rgba(255,77,94,0)');
+  ctx.fillStyle = eg3; ctx.fillRect(0, 0, 8, H);
+  const eg4 = ctx.createLinearGradient(W, 0, W - 8, 0); eg4.addColorStop(0, 'rgba(255,77,94,.26)'); eg4.addColorStop(1, 'rgba(255,77,94,0)');
+  ctx.fillStyle = eg4; ctx.fillRect(W - 8, 0, 8, H);
+  // 네 가장자리 붉은 네온 드롭존 라인
+  ctx.strokeStyle = hexA('#FF4D5E', pulO); ctx.lineWidth = 0.55; ctx.shadowColor = '#FF4D5E'; ctx.shadowBlur = 4;
+  ctx.beginPath();
+  ctx.moveTo(1.2, 1.2); ctx.lineTo(W - 1.2, 1.2); ctx.lineTo(W - 1.2, H - 1.2); ctx.lineTo(1.2, H - 1.2); ctx.closePath(); ctx.stroke();
   ctx.shadowBlur = 0;
   ctx.font = '900 2.6px "Noto Sans KR","Apple SD Gothic Neo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = hexA('#FF9AA4', 0.55); ctx.fillText('O U T', W / 2, 4.0);
+  ctx.fillStyle = hexA('#FF9AA4', 0.55); ctx.fillText('O U T', W / 2, 4.4);
+  ctx.save(); ctx.translate(4.2, 120); ctx.rotate(-Math.PI / 2); ctx.fillText('O U T', 0, 0); ctx.restore();
+  ctx.save(); ctx.translate(W - 4.2, 120); ctx.rotate(Math.PI / 2); ctx.fillText('O U T', 0, 0); ctx.restore();
   ctx.restore();
+}
+
+/* 움직이는 장애물 — 좌우 왕복 메탈 슬라이딩 바 2개 (위치는 tau의 순수 함수) */
+function drawBars(ctx, tau) {
+  for (let i = 0; i < BARS.length; i++) {
+    const b = BARS[i];
+    const bp = barPos(b, tau);
+    const x0 = bp.x - b.w / 2, y0 = b.y - b.h / 2;
+    ctx.save();
+    // 레일 흠집
+    ctx.strokeStyle = hexA(b.col, 0.13); ctx.lineWidth = 0.4; ctx.setLineDash([1.4, 2.2]);
+    ctx.beginPath(); ctx.moveTo(2, b.y); ctx.lineTo(W - 2, b.y); ctx.stroke(); ctx.setLineDash([]);
+    // 바 본체 (메탈)
+    ctx.save();
+    ctx.shadowColor = b.col; ctx.shadowBlur = 7;
+    const g = ctx.createLinearGradient(0, y0, 0, y0 + b.h);
+    g.addColorStop(0, '#F2F8FF'); g.addColorStop(0.30, b.col2); g.addColorStop(0.58, '#5D7096'); g.addColorStop(0.82, '#27324C'); g.addColorStop(1, '#0E1626');
+    roundRectPath(ctx, x0, y0, b.w, b.h, b.h / 2); ctx.fillStyle = g; ctx.fill();
+    ctx.restore();
+    roundRectPath(ctx, x0, y0, b.w, b.h, b.h / 2);
+    ctx.lineWidth = 0.45; ctx.strokeStyle = hexA(b.col, 0.92); ctx.stroke();
+    // 하이라이트 스트링크
+    const sh = 0.5 + 0.5 * Math.sin(tau * 3 + i * 2.1);
+    const sx0 = x0 + 2 + (b.w - 4) * 0.25 * (0.5 + 0.5 * Math.cos(tau * b.speed + b.phase));
+    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 0.55; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(clamp(sx0, x0 + 2.2, x0 + b.w - 8), y0 + b.h * 0.30); ctx.lineTo(clamp(sx0 + 6, x0 + 2.2, x0 + b.w - 2.2), y0 + b.h * 0.30); ctx.stroke();
+    // 양 끝 볼트
+    ctx.fillStyle = 'rgba(8,12,22,.75)';
+    ctx.beginPath(); ctx.arc(x0 + 2.6, b.y, 0.9, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(x0 + b.w - 2.6, b.y, 0.9, 0, 7); ctx.fill();
+    // 진행 방향 화살표 힌트
+    const dir = bp.vx >= 0 ? 1 : -1;
+    const chx = clamp(bp.x + dir * 4, 6, W - 6);
+    ctx.globalAlpha = 0.42 + 0.25 * sh;
+    ctx.strokeStyle = b.col2; ctx.lineWidth = 0.55; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(chx - dir * 2.6, y0 - 1.5); ctx.lineTo(chx + dir * 1.4, y0 - 1.5); ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function drawHouse(ctx, tau) {
@@ -1980,11 +2156,26 @@ function drawFxList(ctx, now) {
         ctx.globalAlpha = Math.max(0, 1 - t);
         ctx.beginPath(); ctx.arc(px, py, q.r * (1 - t * 0.45), 0, 7); ctx.fill();
       }
+    } else if (f.k === 'drop') {
+      /* 테이블 밖으로 떨어지는 병뚜껑 (네 가장자리 밖으로 굴러 떨어짐) */
+      const e = t;
+      const px = f.x + f.dx * (3 + 12 * e);
+      const py = f.y + f.dy * (3 + 12 * e) + 34 * e * e;
+      const sc = 1 - 0.72 * e;
+      ctx.globalAlpha = Math.max(0, 1 - e * e * 0.96);
+      ctx.translate(px, py); ctx.rotate(e * 3.6 * (f.dx >= 0 ? 1 : -1) + e * 2.2); ctx.scale(sc, sc);
+      ctx.beginPath(); ctx.arc(0, 0, R, 0, 7);
+      const dg = ctx.createRadialGradient(-R * 0.32, -R * 0.38, 0.3, 0, 0, R);
+      dg.addColorStop(0, f.hi || '#FFC7CC'); dg.addColorStop(0.55, f.col || '#FF5E6C'); dg.addColorStop(1, 'rgba(4,7,13,.85)');
+      ctx.fillStyle = dg; ctx.fill();
+      ctx.lineWidth = 0.5; ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.stroke();
     } else if (f.k === 'banner') {
       const e = t < 0.12 ? t / 0.12 : 1;
       const a = t < 0.82 ? 1 : Math.max(0, 1 - (t - 0.82) / 0.18);
       ctx.globalAlpha = a;
-      const by = 88;
+      const vy0 = (S.lay && !S.lay.full) ? (S.cam.y || 0) : 0;
+      const vh = S.lay ? Math.min(H, S.lay.viewH || H) : H;
+      const by = clamp(vy0 + vh * 0.42, 14, H - 14);
       ctx.translate(W / 2, by); ctx.scale(0.78 + 0.22 * e, 0.78 + 0.22 * e);
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.font = '900 6.4px "Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",sans-serif';
@@ -2005,15 +2196,16 @@ function drawFxList(ctx, now) {
   S.fx = keep;
 }
 
-/* 조준선 — 내 차례에 병뚜껑을 잡고 쓸면 방향·세기·예상 정지 지점을 그린다 */
+/* 조준 — 내 차례에 병뚜껑을 잡고 쓸면 "병뚜껑 바로 앞 짧은 방향 화살표 + 세기(%)"만 보여 준다.
+   v1.1.0: 도착지점 예측(긴 점선·정지점 링·도착 안내 텍스트·눈금)은 전부 제거 — 순수 감으로! */
 function drawAim(ctx, now) {
   const turnPid = activeTurnPid();
   if (!turnPid || S.moving) return;
   const disp = S.disp.get(turnPid);
   if (!disp || !disp.alive) return;
   const myTurn = turnPid === S.myId;
-  const tau = now / 1000;
   if (myTurn && !gest) {
+    // 잡으라는 안내 (예측 아님): 병뚜껑 둘레 펄스 링 + 위쪽 작은 화살표
     const pul = 0.5 + 0.5 * Math.sin(now / 240);
     ctx.save();
     ctx.beginPath(); ctx.arc(disp.x, disp.y, R + 2.8 + pul * 1.0, 0, 7);
@@ -2028,83 +2220,92 @@ function drawAim(ctx, now) {
   const len = Math.hypot(dx, dy);
   const ux = len > 0.01 ? dx / len : 0, uy = len > 0.01 ? dy / len : -1;
   const power = clamp(len / MAX_DRAG, 0, 1);
-  const v = len >= MIN_DRAG ? MIN_V + (MAX_V - MIN_V) * power : 0;
-  const dist = v > 0 ? (v * v) / (2 * DECEL) : 0;
   const sx = disp.x, sy = disp.y;
   ctx.save();
-  if (v <= 0) {
-    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 0.5; ctx.setLineDash([1.6, 1.6]);
-    ctx.beginPath(); ctx.moveTo(sx, sy - R - 1); ctx.lineTo(sx + ux * 9, sy + uy * 9); ctx.stroke(); ctx.setLineDash([]);
+  if (len < MIN_DRAG) {
+    // 아직 너무 짧음: 짧은 안내 스텁 + 문구
+    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 0.7; ctx.setLineDash([1.6, 1.6]);
+    ctx.beginPath(); ctx.moveTo(sx + ux * (R + 1.6), sy + uy * (R + 1.6)); ctx.lineTo(sx + ux * (R + 9), sy + uy * (R + 9)); ctx.stroke();
+    ctx.setLineDash([]);
     ctx.font = '900 3.4px "Noto Sans KR","Apple SD Gothic Neo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#FFE081'; ctx.fillText('더 길게 쓸어 주세요!', clamp(sx, 20, W - 20), sy - R - 12.5);
+    ctx.fillStyle = '#FFE081'; ctx.fillText('더 길게 쓸어 주세요!', clamp(sx, 22, W - 22), sy - R - 12.5);
     ctx.restore(); return;
   }
-  const exitD = rayExit(sx, sy, ux, uy);
-  const willOut = dist > exitD;
-  const shown = Math.min(dist, exitD);
-  const ex = sx + ux * shown, ey = sy + uy * shown;
-  // guide line
-  ctx.lineCap = 'round';
-  const lg = ctx.createLinearGradient(sx, sy, ex, ey);
-  lg.addColorStop(0, hexA('#FFE081', 0.25)); lg.addColorStop(1, willOut ? hexA('#FF5E6C', 0.95) : hexA('#9FE8FF', 0.92));
-  ctx.strokeStyle = lg; ctx.lineWidth = 0.95; ctx.setLineDash([2.4, 1.8]); ctx.lineDashOffset = -(now / 60) % 4.2;
-  ctx.shadowColor = willOut ? '#FF5E6C' : '#4CC9FF'; ctx.shadowBlur = 4;
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
-  ctx.setLineDash([]); ctx.shadowBlur = 0;
-  // ticks
-  for (let d = 12; d < shown; d += 12) {
-    const tx = sx + ux * d, ty = sy + uy * d;
-    ctx.strokeStyle = 'rgba(255,255,255,.42)'; ctx.lineWidth = 0.35;
-    ctx.beginPath(); ctx.moveTo(tx - uy * 1.1, ty + ux * 1.1); ctx.lineTo(tx + uy * 1.1, ty - ux * 1.1); ctx.stroke();
-  }
-  // arrowhead
-  const ad = Math.min(shown, Math.max(8, shown * 0.55));
-  const ax = sx + ux * ad, ay = sy + uy * ad;
-  const ang = Math.atan2(uy, ux);
-  ctx.fillStyle = willOut ? '#FF8E98' : '#CFF3FF';
-  ctx.beginPath(); ctx.moveTo(ax + Math.cos(ang) * 3.0, ay + Math.sin(ang) * 3.0);
-  ctx.lineTo(ax + Math.cos(ang + 2.5) * 2.6, ay + Math.sin(ang + 2.5) * 2.6);
-  ctx.lineTo(ax + Math.cos(ang - 2.5) * 2.6, ay + Math.sin(ang - 2.5) * 2.6);
-  ctx.closePath(); ctx.fill();
-  // stop marker
-  if (!willOut) {
-    const dd = Math.hypot(ex - C.x, ey - C.y);
-    const inH = dd <= HOUSE_R;
-    const col = inH ? '#FFD24C' : '#BFE9FF';
-    ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 5;
-    ctx.strokeStyle = col; ctx.lineWidth = 0.7; ctx.setLineDash([1.8, 1.4]);
-    ctx.beginPath(); ctx.arc(ex, ey, R, 0, 7); ctx.stroke(); ctx.setLineDash([]);
-    ctx.beginPath(); ctx.arc(ex, ey, 1.2, 0, 7); ctx.fillStyle = col; ctx.fill();
-    ctx.restore();
-    ctx.font = '900 3.0px "Noto Sans KR","Apple SD Gothic Neo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = col; ctx.fillText(inH ? '🎯 하우스 IN 예상' : '예상 정지', clamp(ex, 22, W - 22), ey + R + 4.4);
-  } else {
-    ctx.save(); ctx.shadowColor = '#FF5E6C'; ctx.shadowBlur = 5;
-    ctx.strokeStyle = '#FF5E6C'; ctx.lineWidth = 0.85;
-    ctx.beginPath(); ctx.moveTo(ex - 2.2, ey - 2.2); ctx.lineTo(ex + 2.2, ey + 2.2); ctx.moveTo(ex + 2.2, ey - 2.2); ctx.lineTo(ex - 2.2, ey + 2.2); ctx.stroke();
-    ctx.restore();
-    ctx.font = '900 3.4px "Noto Sans KR","Apple SD Gothic Neo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#FF8E98'; ctx.fillText('⚠ 판 밖으로 OUT!', clamp(ex, 18, W - 18), ey < 16 ? ey + 7.5 : ey - 6);
-  }
-  // power arc
-  ctx.save();
-  ctx.lineWidth = 1.3; ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(255,255,255,.14)';
-  ctx.beginPath(); ctx.arc(sx, sy, R + 2.6, 0, 7); ctx.stroke();
+  // 1) 짧은 방향 화살표 (병뚜껑 바로 앞, 길이 12~24 유닛 — 최대 26 이하)
+  const alen = 12 + 12 * power;
+  const bx = sx + ux * (R + 1.6), by = sy + uy * (R + 1.6);
+  const ex = sx + ux * (R + 1.6 + alen), ey = sy + uy * (R + 1.6 + alen);
   const pcol = power > 0.92 ? '#FF5E6C' : power > 0.45 ? '#FFD24C' : '#4CC9FF';
-  ctx.strokeStyle = pcol; ctx.shadowColor = pcol; ctx.shadowBlur = 4;
-  ctx.beginPath(); ctx.arc(sx, sy, R + 2.6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * power); ctx.stroke();
+  const ang = Math.atan2(uy, ux);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = pcol; ctx.lineWidth = 1.8; ctx.shadowColor = pcol; ctx.shadowBlur = 5;
+  ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.fillStyle = pcol;
+  ctx.beginPath();
+  ctx.moveTo(ex + Math.cos(ang) * 3.6, ey + Math.sin(ang) * 3.6);
+  ctx.lineTo(ex + Math.cos(ang + 2.5) * 3.0, ey + Math.sin(ang + 2.5) * 3.0);
+  ctx.lineTo(ex + Math.cos(ang - 2.5) * 3.0, ey + Math.sin(ang - 2.5) * 3.0);
+  ctx.closePath(); ctx.fill();
+  ctx.shadowBlur = 0;
+  // 2) 세기(%)만 — 병뚜껑 아래에 숫자 하나
+  ctx.font = '900 3.6px "Noto Sans KR","Apple SD Gothic Neo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 1.1; ctx.strokeStyle = '#070B14'; ctx.lineJoin = 'round';
+  ctx.strokeText(Math.round(power * 100) + '%', sx, sy + R + 5.8);
+  ctx.fillStyle = '#FFF1C2'; ctx.fillText(Math.round(power * 100) + '%', sx, sy + R + 5.8);
   ctx.restore();
-  ctx.font = '900 3.0px "Noto Sans KR","Apple SD Gothic Neo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#FFF1C2'; ctx.fillText(Math.round(power * 100) + '%', sx, sy + R + 6.8);
+}
+
+/* 오른쪽 얇은 미니맵 — 앞에 놓인 병뚜껑·장애물 위치만 (예측 표시 없음) */
+function drawMinimap(ctx, lay, tau) {
+  if (!lay || lay.full) return;
+  const mw = 16;
+  const mh = clamp((lay.cssH || 400) - 130, 70, 240);
+  const x = lay.cssW - mw - 8, y = 52;
+  ctx.save();
+  roundRectPath(ctx, x, y, mw, mh, 6);
+  ctx.fillStyle = 'rgba(8,12,24,.74)'; ctx.fill();
+  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(120,170,235,.45)'; ctx.stroke();
+  const mapY = wy => y + 3 + clamp(wy / H, 0, 1) * (mh - 6);
+  const mapX = wx => x + 2 + clamp(wx / W, 0, 1) * (mw - 4);
+  // 하우스
+  const hy = mapY(C.y), hr = Math.max(2.0, (HOUSE_R / W) * (mw - 4) * 0.92);
+  ctx.beginPath(); ctx.arc(x + mw / 2, hy, hr, 0, 7);
+  ctx.strokeStyle = 'rgba(255,210,76,.85)'; ctx.lineWidth = 1; ctx.stroke();
+  // 장애물 바
+  for (const b of BARS) {
+    const bp = barPos(b, tau);
+    const bw2 = Math.max(2.4, (b.w / W) * (mw - 4));
+    const bx2 = clamp(mapX(bp.x) - bw2 / 2, x + 1.5, x + mw - 1.5 - bw2);
+    ctx.fillStyle = b.col; ctx.globalAlpha = 0.85;
+    ctx.fillRect(bx2, mapY(b.y) - 1.1, bw2, 2.2);
+    ctx.globalAlpha = 1;
+  }
+  // 병뚜껑 점
+  for (const [pid, pos] of S.disp) {
+    if (!pos.alive) continue;
+    const pl = findP(pid); if (!pl) continue;
+    const px = mapX(pos.x), py = mapY(pos.y);
+    ctx.beginPath(); ctx.arc(px, py, pid === S.myId ? 2.6 : 2.1, 0, 7);
+    ctx.fillStyle = colorOf(pl).bg; ctx.fill();
+    if (pid === S.myId) { ctx.lineWidth = 0.8; ctx.strokeStyle = '#FFF6D8'; ctx.stroke(); }
+  }
+  // 현재 보이는 창(viewport) 표시
+  const vy0 = mapY(S.cam.y || 0), vy1 = mapY((S.cam.y || 0) + lay.viewH);
+  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.38)';
+  ctx.strokeRect(x + 1.5, vy0, mw - 3, Math.max(6, vy1 - vy0));
   ctx.restore();
 }
 
 function draw(now) {
   const ctx = cctx, lay = S.lay, dpr = S.dpr;
   if (!lay) return;
+  const cssW = lay.cssW, cssH = lay.cssH;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.clearRect(0, 0, cssW, cssH);
+  // 공중 보이드 배경
+  const vg = ctx.createLinearGradient(0, 0, 0, cssH);
+  vg.addColorStop(0, '#050912'); vg.addColorStop(0.5, '#0A1324'); vg.addColorStop(1, '#050912');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, cssW, cssH);
   let shx = 0, shy = 0;
   if (S.shake && now < S.shake.until) {
     const k = (S.shake.until - now) / (S.shake.dur || 1);
@@ -2112,15 +2313,25 @@ function draw(now) {
     shy = (Math.random() - 0.5) * S.shake.amp * k * lay.scale;
   }
   const scale = lay.scale;
-  const bw = W * scale, bh = H * scale;
-  const cx = lay.ox + shx, cy = lay.oy + shy;
-  const tau = now / 1000;
+  const camY = lay.full ? 0 : (S.cam.y || 0);
+  const tableW = W * scale, tableH = H * scale;
+  const tx = lay.ox + shx;
+  const ty = lay.oy - camY * scale + shy;
+  const tau = tauSec(now);
 
   ctx.save();
-  ctx.beginPath(); roundRectPath(ctx, cx, cy, bw, bh, 12); ctx.clip();
-  ctx.translate(cx, cy); ctx.scale(scale, scale);
+  ctx.beginPath(); roundRectPath(ctx, 0.5, 0.5, cssW - 1, cssH - 1, 12); ctx.clip();
+  // 공중에 떠 있는 테이블 그림자 (좌우 여백이 보일 때)
+  if (lay.viewW > W + 0.5) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.85)'; ctx.shadowBlur = 26; ctx.shadowOffsetY = 8;
+    ctx.fillStyle = '#0B1226'; ctx.fillRect(tx, ty, tableW, tableH);
+    ctx.restore();
+  }
+  ctx.translate(tx, ty); ctx.scale(scale, scale);
 
   drawBoard(ctx, tau);
+  drawBars(ctx, tau);
   drawHouse(ctx, tau);
   drawTrails(ctx, now);
   const turnPid = activeTurnPid();
@@ -2132,18 +2343,50 @@ function draw(now) {
   if (S.phase === 'playing') drawAim(ctx, now);
   ctx.restore();
 
-  // metallic frame + neon rim
+  // metallic frame + neon rim (보이는 창 둘레)
   ctx.save();
-  roundRectPath(ctx, cx, cy, bw, bh, 12);
+  roundRectPath(ctx, 1.7, 1.7, cssW - 3.4, cssH - 3.4, 11.5);
   ctx.lineWidth = 3.4; ctx.strokeStyle = '#04070D'; ctx.stroke();
-  const bg = ctx.createLinearGradient(0, cy, 0, cy + bh);
+  const bg = ctx.createLinearGradient(0, 0, 0, cssH);
   bg.addColorStop(0, '#C8D6F0'); bg.addColorStop(0.5, '#5E6E90'); bg.addColorStop(1, '#2A3654');
-  roundRectPath(ctx, cx, cy, bw, bh, 12);
+  roundRectPath(ctx, 1.7, 1.7, cssW - 3.4, cssH - 3.4, 11.5);
   ctx.lineWidth = 1.5; ctx.strokeStyle = bg; ctx.stroke();
-  roundRectPath(ctx, cx + 1.5, cy + 1.5, bw - 3, bh - 3, 11);
+  roundRectPath(ctx, 3.2, 3.2, cssW - 6.4, cssH - 6.4, 10.5);
   ctx.lineWidth = 0.8; ctx.strokeStyle = 'rgba(76,201,255,.5)'; ctx.shadowColor = '#4CC9FF'; ctx.shadowBlur = 6; ctx.stroke();
   ctx.restore();
+
+  // 미니맵 (추적 보기에서만)
+  drawMinimap(ctx, lay, tau);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+/* ---------- 부드러운 카메라 추적 ---------- */
+function updateCamera(now, dt) {
+  const lay = S.lay; if (!lay) return;
+  const cm = S.cam;
+  if (lay.full) { cm.y = 0; cm.target = 0; cm.lastY = null; return; }
+  const maxY = Math.max(0, H - lay.viewH);
+  let ty = maxY;   // 기본: 하단 포커스(시작존이 시원하게 보이고 위쪽 레인도 조금 보임)
+  if (S.phase === 'playing' && S.moving) {
+    // 날아가는 병뚜껑을 따라 위로 스크롤 (이번 차례 주인공 우선, 없으면 가장 위로 가는 병뚜껑)
+    const tp = activeTurnPid();
+    let f = tp ? S.disp.get(tp) : null;
+    if (!f || !f.alive) {
+      let best = null;
+      for (const [, p] of S.disp) { if (p.alive && (!best || p.y < best.y)) best = p; }
+      f = best;
+    }
+    if (f) ty = f.y - lay.viewH * 0.60;
+  } else if (now < cm.holdUntil && cm.lastY != null && !(gest && gest.mine)) {
+    // 멈춘 직후 잠시 결과를 보여 준다 (0.8초)
+    ty = cm.lastY;
+  }
+  ty = clamp(ty, 0, maxY);
+  cm.target = ty;
+  if (cm.y == null) cm.y = ty;
+  const k = 1 - Math.exp(-Math.max(0.001, dt) * 8);
+  cm.y += (ty - cm.y) * k;
+  if (Math.abs(ty - cm.y) < 0.03) cm.y = ty;
 }
 
 /* ---------- rAF loop ---------- */
@@ -2156,6 +2399,13 @@ function frame(now) {
   if (S.isHost) simTick(now);
   updateDisplayCaps(now);
   pushTrails(now);
+  // 이동이 막 멈췄을 때: 결과를 0.8초 보여 주도록 카메라 위치 고정
+  if (S.wasMoving && !S.moving && S.phase === 'playing') {
+    S.cam.holdUntil = now + CAM_HOLD_MS;
+    S.cam.lastY = S.cam.y;
+  }
+  S.wasMoving = !!S.moving;
+  updateCamera(now, dt);
   draw(now);
 }
 requestAnimationFrame(frame);
@@ -2167,7 +2417,7 @@ setInterval(() => { // beat
 setInterval(() => { // snapshots (host, ~16Hz while moving)
   if (S.isHost && S.phase === 'playing' && S.moving) {
     const c = S.caps.map(bb => [bb.pid, Math.round(bb.x * 10) / 10, Math.round(bb.y * 10) / 10, bb.alive ? 1 : 0]);
-    netSend({ t: 'snap', seq: ++HOST.snapSeq, c });
+    netSend({ t: 'snap', seq: ++HOST.snapSeq, tau: Math.round(tauMs(performance.now())), c });
   }
 }, SNAP_MS);
 setInterval(() => { // housekeeping 400ms
@@ -2220,7 +2470,8 @@ function resetRoomState() {
   S.ovOrderKey = ''; S.ovRoundKey = ''; S.turnFlashKey = ''; S.resultKey = ''; S.lastHint = ''; S.lastScoreHTML = '';
   clearViewFx();
   S.lastSeen = {};
-  HOST.lastTick = 0; HOST.moveStart = 0; HOST.outN = 0; HOST.snapSeq = 0; HOST.roundEndAt = 0; HOST.lastStateBeat = 0;
+  HOST.lastTick = 0; HOST.moveStart = 0; HOST.outN = 0; HOST.snapSeq = 0; HOST.roundEndAt = 0; HOST.lastStateBeat = 0; HOST.tau0 = 0;
+  S.cam = { y: null, target: 0, lastY: null, holdUntil: 0 }; S.wasMoving = false; S.tauSync = null;
   gest = null;
   turnFlash.hidden = true; orderOverlay.hidden = true; roundOverlay.hidden = true;
 }
@@ -2333,6 +2584,23 @@ $('homeCodeInput2').addEventListener('input', e => { e.target.value = e.target.v
 $('homeCodeInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('homeCodeBtn').click(); });
 $('homeCodeInput2').addEventListener('keydown', e => { if (e.key === 'Enter') $('homeCodeBtn2').click(); });
 $('homeBack').onclick = () => { Sound.pop(); goHomePick(); };
+/* 보기 토글 — 추적(카메라 따라가기) ↔ 전체(긴 테이블 한눈에) */
+function updateViewToggle() {
+  if (!viewToggle) return;
+  viewToggleTxt.textContent = S.viewFull ? '🎯 추적' : '⛶ 전체';
+  viewToggle.setAttribute('aria-pressed', S.viewFull ? 'true' : 'false');
+  viewToggle.setAttribute('aria-label', S.viewFull ? '카메라 추적 보기로 전환' : '긴 테이블 전체 보기로 전환');
+  viewToggle.title = S.viewFull ? '카메라 추적 보기로' : '긴 테이블 전체 보기';
+}
+if (viewToggle) viewToggle.onclick = (e) => {
+  e.preventDefault(); e.stopPropagation();
+  Sound.ensure(); Sound.tick(); vibrate(8);
+  S.viewFull = !S.viewFull;
+  updateViewToggle();
+  resizeGame();
+  if (S.viewFull) { S.cam.y = 0; S.cam.lastY = null; }
+  else if (S.lay) S.cam.y = Math.max(0, H - S.lay.viewH);
+};
 $('makeRoomBtn').onclick = makeRoom;
 $('soloBtn').onclick = startSolo;
 $('joinShareBtn').onclick = doShare;
@@ -2379,14 +2647,19 @@ window.__capcurlGoHome = function () {
 /* ---------- init ---------- */
 renderGameList();
 updateNetPill();
+updateViewToggle();
 routeFromURL();
 if (S.screen === 'home' && !S.room) showScreen('home');
 
 /* ---------- debug hooks (테스트용) ---------- */
 window.__cc = {
   VERSION, S, HOST, NET, COLORS, W, H, R, C, HOUSE_R, MID_R, IN_R, BTN_R, LAUNCH, DECEL, MIN_V, MAX_V, MAX_DRAG, MIN_DRAG, MAX_ROUNDS, WINS_NEEDED, TOPIC_BASE, PUBLIC_URL, PUBLIC_URL_FULL: PUBLIC_URL,
+  BARS, BAR_REST, OUT_MARGIN, CAM_HOLD_MS, MIN_VIEW_H, COLS: COLORS,
+  barPos, tauSec,
   debug: {
     state() {
+      const nowMs = performance.now();
+      const tms = tauMs(nowMs), ts = tms / 1000;
       return {
         screen: S.screen, room: S.room, solo: !!S.solo, myId: S.myId, name: S.myName, color: S.myColor,
         isHost: S.isHost, hostId: S.hostId, term: S.term, phase: S.phase, round: S.round,
@@ -2401,12 +2674,15 @@ window.__cc = {
         editOrder: S.editOrder ? S.editOrder.slice() : null,
         shuffleAnim: !!S.shuffleAnim,
         brokers: Array.from(NET.clients.values()).filter(r => r.ok).map(r => r.name),
-        snapsN: S.snaps.length, fxN: S.fx.length, fxLog: S.fxLog.slice(-14), lastFlick: S.lastFlick ? { pid: S.lastFlick.pid, vx: S.lastFlick.vx, vy: S.lastFlick.vy, p: S.lastFlick.p } : null, scale: S.lay ? +(S.lay.scale || 0).toFixed(3) : 0
+        snapsN: S.snaps.length, fxN: S.fx.length, fxLog: S.fxLog.slice(-18), lastFlick: S.lastFlick ? { pid: S.lastFlick.pid, vx: S.lastFlick.vx, vy: S.lastFlick.vy, p: S.lastFlick.p } : null, scale: S.lay ? +(S.lay.scale || 0).toFixed(3) : 0,
+        tau: Math.round(tms), viewFull: !!S.viewFull,
+        cam: S.lay ? { y: +(S.cam.y == null ? 0 : S.cam.y).toFixed(2), target: +(S.cam.target || 0).toFixed(2), viewH: +(S.lay.viewH || 0).toFixed(1), viewW: +(S.lay.viewW || 0).toFixed(1), maxY: +Math.max(0, H - (S.lay.viewH || H)).toFixed(1), full: !!S.lay.full, cssW: Math.round(S.lay.cssW), cssH: Math.round(S.lay.cssH) } : null,
+        bars: BARS.map(b => { const bp = barPos(b, ts); return { x: +bp.x.toFixed(2), vx: +bp.vx.toFixed(1), y: b.y, w: b.w, h: b.h }; })
       };
     },
     boardToClient(x, y) {
-      const rect = cv.getBoundingClientRect(); const lay = S.lay || { scale: 1, ox: 0, oy: 0 };
-      return { x: rect.left + lay.ox + x * lay.scale, y: rect.top + lay.oy + y * lay.scale };
+      const rect = cv.getBoundingClientRect(); const lay = S.lay || { scale: 1, ox: 0, oy: 0, full: true };
+      return { x: rect.left + lay.ox + x * lay.scale, y: rect.top + lay.oy + (y - (lay.full ? 0 : (S.cam.y || 0))) * lay.scale };
     },
     hostShuffle() { hostShuffle(); },
     hostStartPlay() { hostStartPlay(); },
