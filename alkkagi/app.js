@@ -1,5 +1,5 @@
 /* ============================================================
-   실시간 팀 알까기 (REALTIME ALKKAGI) — app.js (v1.0.0)
+   실시간 팀 알까기 (REALTIME ALKKAGI) — app.js (v1.1.0)
    서버 없이 공개 MQTT-over-WSS 릴레이(mesh)로 방을 동기화한다.
    방장(방을 만든 사람)이 장기말 물리(발사·탄성 충돌·마찰 감속·판 밖 낙하·포로 집계)를
    돌리고 16Hz 스냅샷을 publish하면, 참가자들은 보간해서 그리고 자기 말을 잡아
@@ -15,13 +15,15 @@
    - 판 밖으로 떨어지면 낙하 + "뚝!" → 반대 팀 포로석(상단=漢 포로석, 하단=楚 포로석)에 착착.
    - 상대 팀 말이 0개가 되면 즉시 팀 승리! 결과: 승리 팀 + MVP 최다 포로 + 한 판 더/링크 공유.
    - 혼자 테스트: 나는 청팀(楚), AI 봇이 적팀(漢)으로 실시간 동시 공격!
+   - v1.1.0: 로비에서 방장이 [+ 청팀 봇] / [+ 적팀 봇] 추가 · 봇 행 [✕] 제거 (사람+봇 혼합 멀티).
+     봇은 항상 자동 레디 ✓, 팀당 최대 7명(7말), 플레이 중에는 방장이 봇 말을 0.6~1.1초 간격으로 발사 시뮬레이션.
    - 방장 자동 레디, 링크로 이름만 넣고 입장, 카톡 직접 공유(앱)/하단 공유 시트(웹).
    ============================================================ */
 (() => {
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/alkkagi/';
 const TOPIC_BASE = 'alkkagi/v1/';
 
@@ -38,10 +40,12 @@ const MIN_DRAG = 4, MAX_DRAG = 28; // 쓸기 길이(유닛) → 세기
 const STOP_V = 2.0, REST = 0.94;  // 정지 판정 속도 / 말끼리 반발계수
 const COOL_MS = 700;              // 말마다 개별 쿨타임
 const TOUCH_PAD = 12;             // 잡기 터치 여유(유닛)
-const MAX_PLAYERS = 8;
+const MAX_PLAYERS = 14;           // 로스터 상한 = 팀당 7 × 2 (사람 + 봇)
+const TEAM_MAX = 7;               // 팀당 최대 7명(7말)
+const HUMAN_MAX = 8;              // 사람 참가자는 기존처럼 최대 8명
 const CD_TOTAL = 3300;            // 3·2·1·출발! 전체 시간
 const SNAP_MS = 62;               // ~16Hz
-const AUTO_BOT_MIN = 520, AUTO_BOT_MAX = 900;
+const BOT_GAP_MIN = 600, BOT_GAP_MAX = 1100; // 봇 발사 간격 0.6~1.1초
 
 const BROKERS = [
   { name: 'shiftr',   url: 'wss://public.cloud.shiftr.io:443/mqtt', opts: { username: 'public', password: 'public' } },
@@ -85,7 +89,7 @@ const DEALS = {
 };
 
 const GAMES = [
-  { id: 'alkkagi', title: '실시간 팀 알까기', desc: '청팀(楚) vs 적팀(漢) — 턴 없이 실시간으로 장기말을 쳐서 상대 말을 모두 장기판 밖으로!', tag: '2~8명 · 팀전 · 턴 없는 실시간', available: true }
+  { id: 'alkkagi', title: '실시간 팀 알까기', desc: '청팀(楚) vs 적팀(漢) — 턴 없이 실시간으로 장기말을 쳐서 상대 말을 모두 장기판 밖으로! 로비에서 봇도 추가 가능', tag: '2~8명 + 봇 · 팀전 · 턴 없는 실시간', available: true }
 ];
 
 /* ---------- tiny helpers ---------- */
@@ -391,7 +395,7 @@ function makeRoom() {
    ============================================================ */
 function newPlayerObj(id, name, seat, team, opts) {
   opts = opts || {};
-  return { id, name, team: normTeam(team), ready: !!opts.ready, seat, left: false, bot: !!opts.bot, inM: opts.inM !== false, captures: 0, joinedAt: Date.now() };
+  return { id, name, team: normTeam(team), ready: !!opts.ready, seat, left: false, bot: !!opts.bot, inM: opts.inM !== false, captures: 0, joinedAt: Date.now(), botAt: 0 };
 }
 
 /* 1인 테스트: 나는 청팀(楚), AI 봇이 적팀(漢) */
@@ -452,6 +456,7 @@ function hostStartCountdown() {
   S.phase = 'count'; S.cdEnd = now + CD_TOTAL; S.cdT0 = now; S.cdShown = '';
   S.winner = null; S.mvp = null;
   HOST.cdEnd = S.cdEnd; HOST.lastTick = 0; HOST.fallN = 0; HOST.snapSeq = 0; HOST.botAt = 0;
+  for (const p of S.players) if (p.bot) p.botAt = 0;
   S.snaps = []; S.fastSnapUntil = 0; S.lastSnapAt = 0; S.localCool = new Map();
   clearViewFx(); S.resultKey = ''; S.resultSoundKey = ''; S.lastStripHTML = ''; S.lastHint = '';
   gest = null;
@@ -461,9 +466,14 @@ function hostStartCountdown() {
 
 function hostBeginPlay() {
   if (!S.isHost || S.phase !== 'count') return;
+  const now = performance.now();
   S.phase = 'playing';
-  HOST.lastTick = performance.now(); HOST.snapSeq = 0;
-  HOST.botAt = S.solo ? performance.now() + 900 : 0;
+  HOST.lastTick = now; HOST.snapSeq = 0;
+  HOST.botAt = 0;
+  /* 모든 봇(혼자 테스트 AI 봇 + 로비에서 추가한 봇)의 첫 발사 예약: 0.6~1.1초 */
+  for (const p of S.players) {
+    if (p.bot && !p.left && p.inM !== false) p.botAt = now + BOT_GAP_MIN + Math.random() * (BOT_GAP_MAX - BOT_GAP_MIN);
+  }
   S.snaps = [];
   bcastState(); syncScreenFromPhase(); onRosterChanged();
   fxBroadcast({ k: 'go' }, false);
@@ -485,7 +495,7 @@ function hostRematchToLobby() {
   clearViewFx();
   S.resultKey = ''; S.resultSoundKey = ''; S.lastStripHTML = ''; S.lastHint = ''; S.lastCapSig = '';
   S.players = S.players.filter(p => !p.left);
-  for (const p of S.players) { p.captures = 0; p.inM = true; p.ready = (p.id === S.hostId); }
+  for (const p of S.players) { p.captures = 0; p.inM = true; p.ready = (p.id === S.hostId) || !!p.bot; p.botAt = 0; }
   S.players.sort((a, b) => a.seat - b.seat);
   bcastState(); syncScreenFromPhase(); onRosterChanged();
   Sound.ready(true);
@@ -600,6 +610,7 @@ function endMatch(winner, now) {
   S.phase = 'over'; S.winner = winner;
   for (const pc of S.pieces) { pc.vx = 0; pc.vy = 0; }
   HOST.botAt = 0;
+  for (const p of S.players) if (p.bot) p.botAt = 0;
   /* MVP: 최다 포로 획득자 (동률 → 승리 팀 우선 → 좌석 순) */
   let best = null;
   const ps = S.players.filter(p => !p.left);
@@ -625,7 +636,7 @@ function simTick(now) {
     return;
   }
   if (S.phase !== 'playing') return;
-  if (S.solo && HOST.botAt && now >= HOST.botAt) hostBotTick(now);
+  hostBotsTick(now);
   let dt = HOST.lastTick ? (now - HOST.lastTick) / 1000 : 0;
   HOST.lastTick = now;
   if (!(dt > 0)) return;
@@ -634,21 +645,18 @@ function simTick(now) {
   checkVictory(now);
 }
 
-/* ---------- AI 봇 (혼자 테스트: 적팀 漢을 조종) ---------- */
+/* ---------- AI 봇 (혼자 테스트 AI 봇 + 로비에서 추가한 봇 — 방장이 시뮬레이션) ---------- */
 function rayToEdge(x, y, ux, uy) {
   let t = 1e9;
   if (ux > 1e-6) t = Math.min(t, (W - x) / ux); else if (ux < -1e-6) t = Math.min(t, (0 - x) / ux);
   if (uy > 1e-6) t = Math.min(t, (H - y) / uy); else if (uy < -1e-6) t = Math.min(t, (0 - y) / uy);
   return Math.max(0, t);
 }
-function hostBotTick(now) {
-  if (!S.isHost || S.phase !== 'playing' || !S.solo) return;
-  HOST.botAt = now + AUTO_BOT_MIN + Math.random() * (AUTO_BOT_MAX - AUTO_BOT_MIN);
-  const bot = S.players.find(p => p.bot);
-  if (!bot) return;
+/* 봇 하나가 자기 말만 골라 상대 말을 절벽 밖으로 보내는 방향·세기로 한 번 발사 */
+function hostBotFire(bot, now) {
   const mine = S.pieces.filter(pc => pc.alive && pc.owner === bot.id && now >= (pc.coolUntil || 0));
   const foes = S.pieces.filter(pc => pc.alive && pc.team !== bot.team);
-  if (!mine.length || !foes.length) return;
+  if (!mine.length || !foes.length) return false;
   let pick = null, pickTx = 0, pickTy = 0, pickV = 0;
   for (const pc of mine) {
     for (const f of foes) {
@@ -662,12 +670,24 @@ function hostBotTick(now) {
       if (!pick || score < pickV) { pick = pc; pickTx = f.x; pickTy = f.y; pickV = score; }
     }
   }
-  if (!pick) return;
+  if (!pick) return false;
   const dx = pickTx - pick.x, dy = pickTy - pick.y, L = Math.hypot(dx, dy) || 1;
-  let ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.17;
+  const ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.17; /* 조준 오차 ±0.085rad */
   let v = Math.min(MAX_V, pickV <= MAX_V ? pickV * (0.72 + Math.random() * 0.28) : MAX_V * (0.82 + Math.random() * 0.14));
   v = Math.max(42, v);
-  hostApplyFlick(bot.id, pick.id, Math.cos(ang) * v, Math.sin(ang) * v);
+  return hostApplyFlick(bot.id, pick.id, Math.cos(ang) * v, Math.sin(ang) * v);
+}
+/* 모든 봇이 각자 0.6~1.1초 간격으로 발사 (개별 말 쿨타임 0.7초는 hostApplyFlick이 검증) */
+function hostBotsTick(now) {
+  if (!S.isHost || S.phase !== 'playing') return;
+  if (HOST.botAt > 9e14) return; // 테스트용 봇 일시정지 훅 (구 solo_flow 호환)
+  for (const bot of S.players) {
+    if (!bot.bot || bot.left || bot.inM === false) continue;
+    if (!bot.botAt) bot.botAt = now + BOT_GAP_MIN + Math.random() * (BOT_GAP_MAX - BOT_GAP_MIN);
+    if (now < bot.botAt) continue;
+    bot.botAt = now + BOT_GAP_MIN + Math.random() * (BOT_GAP_MAX - BOT_GAP_MIN);
+    hostBotFire(bot, now);
+  }
 }
 
 /* ============================================================
@@ -798,25 +818,66 @@ function renderLobby() {
   lobbyCodeTiles.innerHTML = codeTilesHTML(S.room);
   lobbyLink.textContent = shareLink().replace(/^https?:\/\//, '');
   const list = S.players.filter(p => !p.left).sort((a, b) => a.seat - b.seat);
-  rosterCount.textContent = `${list.length}/${MAX_PLAYERS}`;
+  const botN = list.filter(p => p.bot).length;
+  rosterCount.textContent = botN ? `${list.length}/${MAX_PLAYERS} · 봇 ${botN}` : `${list.length}/${MAX_PLAYERS}`;
   const inLobby = S.phase === 'lobby';
   const blue = list.filter(p => p.team === 'blue'), red = list.filter(p => p.team === 'red');
   teamBlueN.textContent = blue.length; teamRedN.textContent = red.length;
   const rowHTML = p => {
     const isMe = p.id === S.myId;
-    let badge = '';
-    if (p.bot) badge = '<span class="tm-b bot">봇</span>';
-    else if (p.id === S.hostId) badge = '<span class="tm-b host">👑</span>';
+    let badge = '', delBtn = '';
+    if (p.bot) {
+      badge = '<span class="tm-b bot">자동 레디 ✓</span>';
+      if (S.isHost && inLobby) delBtn = `<button type="button" class="bot-del" data-del="${esc(p.id)}" aria-label="${esc(p.name)} 제거" title="봇 제거">✕</button>`;
+    } else if (p.id === S.hostId) badge = '<span class="tm-b host">👑</span>';
     else if (inLobby) badge = p.ready ? '<span class="tm-b ready">레디 ✓</span>' : '<span class="tm-b wait">대기</span>';
-    return `<div class="tm-row ${isMe ? 'me' : ''}" data-pid="${esc(p.id)}">
-      <span class="tm-name">${esc(p.name)}${isMe && p.name !== '나' ? '<em>나</em>' : ''}</span>${badge}
+    return `<div class="tm-row ${isMe ? 'me' : ''}${p.bot ? ' bot' : ''}" data-pid="${esc(p.id)}">
+      <span class="tm-name">${esc(p.name)}${isMe && p.name !== '나' ? '<em>나</em>' : ''}</span>${badge}${delBtn}
     </div>`;
   };
   teamBlueList.innerHTML = blue.map(rowHTML).join('') || '<div class="team-empty">아직 청팀이 없어요</div>';
   teamRedList.innerHTML = red.map(rowHTML).join('') || '<div class="team-empty">아직 적팀이 없어요</div>';
+  /* 방장 전용 봇 추가 버튼 (청팀/적팀 각 팀 카드 안) */
+  const canBot = S.isHost && inLobby && !S.solo;
+  const addB = $('addBotBlue'), addR = $('addBotRed');
+  if (addB) {
+    addB.hidden = !canBot; addB.disabled = blue.length >= TEAM_MAX;
+    addB.textContent = blue.length >= TEAM_MAX ? `청팀 정원 ${TEAM_MAX}/${TEAM_MAX}` : '+ 청팀 봇';
+  }
+  if (addR) {
+    addR.hidden = !canBot; addR.disabled = red.length >= TEAM_MAX;
+    addR.textContent = red.length >= TEAM_MAX ? `적팀 정원 ${TEAM_MAX}/${TEAM_MAX}` : '+ 적팀 봇';
+  }
   lobbyGameBanner.hidden = S.phase === 'lobby';
   const lh = $('lobbyHostHint'); if (lh) lh.hidden = !S.isHost;
   renderLobbyActions();
+}
+/* ---------- 로비 봇 추가/제거 (방장 전용 · 사람+봇 혼합 멀티) ---------- */
+function hostAddBot(team) {
+  if (!S.isHost || S.phase !== 'lobby' || S.solo) return false;
+  team = normTeam(team);
+  const list = S.players.filter(p => !p.left);
+  const cnt = list.filter(p => p.team === team).length;
+  if (cnt >= TEAM_MAX) { toast(`${team === 'blue' ? '청팀' : '적팀'}은 최대 ${TEAM_MAX}명(7말)까지예요`); return false; }
+  let k = 1; while (list.some(p => p.id === `bot-${team[0]}-${k}`)) k++;
+  const prefix = team === 'blue' ? '청봇' : '적봇';
+  let nm = 1; while (list.some(p => normKey(p.name) === normKey(prefix + nm))) nm++;
+  const seat = S.players.reduce((m, p) => Math.max(m, p.seat), -1) + 1;
+  const bot = newPlayerObj(`bot-${team[0]}-${k}`, prefix + nm, seat, team, { ready: true, bot: true, inM: true });
+  S.players.push(bot);
+  Sound.pop(0.6); vibrate(10);
+  bcastState(); onRosterChanged();
+  toast(`${bot.name} 추가 · 자동 레디 ✓`, 1400);
+  return true;
+}
+function hostRemoveBot(id) {
+  if (!S.isHost || S.phase !== 'lobby' || S.solo) return false;
+  const p = findP(id);
+  if (!p || !p.bot) return false;
+  Sound.pop(0.4); vibrate(8);
+  hostRemovePlayer(id);
+  toast(`${p.name} 제거`, 1200);
+  return true;
 }
 function renderLobbyActions() {
   const me = meP();
@@ -1036,15 +1097,20 @@ function hostOnHello(msg, explicit) {
     if (S.phase === 'lobby') { bcastState(); onRosterChanged(); }
     return;
   }
-  if (S.players.length >= MAX_PLAYERS) { if (explicit) netSend({ t: 'reject', id: S.myId, to: msg.id, reason: 'full', a: msg.a }); return; }
+  const humans = S.players.filter(p => !p.left && !p.bot).length;
+  if (S.players.length >= MAX_PLAYERS || humans >= HUMAN_MAX) { if (explicit) netSend({ t: 'reject', id: S.myId, to: msg.id, reason: 'full', a: msg.a }); return; }
   const dup = S.players.some(p => p.id !== msg.id && !p.left && normKey(p.name) === normKey(name));
   if (dup) { if (explicit) netSend({ t: 'reject', id: S.myId, to: msg.id, reason: 'name', a: msg.a }); return; }
   const seat = S.players.reduce((m, p) => Math.max(m, p.seat), -1) + 1;
   const inLobby = S.phase === 'lobby';
-  /* 기본 자동 균형 배정: 적팀이 적으면 적팀, 아니면 청팀 */
+  /* 기본 자동 균형 배정: 적팀이 적으면 적팀, 아니면 청팀 / 그 팀이 정원(7)이면 다른 팀 */
   const act = S.players.filter(p => !p.left);
   const bN = act.filter(p => p.team === 'blue').length, rN = act.filter(p => p.team === 'red').length;
-  const team = rN < bN ? 'red' : 'blue';
+  let team = rN < bN ? 'red' : 'blue';
+  if ((team === 'red' ? rN : bN) >= TEAM_MAX) {
+    team = team === 'red' ? 'blue' : 'red';
+    if ((team === 'red' ? rN : bN) >= TEAM_MAX) { if (explicit) netSend({ t: 'reject', id: S.myId, to: msg.id, reason: 'full', a: msg.a }); return; }
+  }
   S.players.push(newPlayerObj(msg.id, name, seat, team, { ready: false, inM: inLobby }));
   S.lastSeen[msg.id] = performance.now();
   bcastState(); onRosterChanged();
@@ -1180,6 +1246,8 @@ function becomeHost() {
     S.snaps = []; HOST.lastTick = performance.now(); HOST.cdEnd = 0;
     HOST.fallN = S.pieces.reduce((m, p) => Math.max(m, p.deadSeq || 0), 0);
     HOST.botAt = 0;
+    const nowT = performance.now();
+    for (const p of S.players) if (p.bot && !p.left && p.inM !== false) p.botAt = nowT + BOT_GAP_MIN + Math.random() * (BOT_GAP_MAX - BOT_GAP_MIN);
   }
   HOST.lastStateBeat = 0;
   toast('방장이 나가서 내가 방장이 됐어요! 👑');
@@ -1309,7 +1377,7 @@ function renderResult(force) {
     mvpCard.innerHTML = `<div class="mvp-crown ${mvp.team}">${esc(teamChar(mvp.team, 'king'))}</div>
       <div class="mvp-info"><div class="mvp-k">MVP · 최다 포로</div>
       <div class="mvp-name">${esc(mvp.name)}${mvp.id === S.myId && mvp.name !== '나' ? ' <span style="font-size:11px;color:#FFD24C">(나)</span>' : ''}</div>
-      <div class="mvp-sub">${mvpT} · ${mvp.bot ? 'AI 봇' : '플레이어'}</div></div>
+      <div class="mvp-sub">${mvpT} · ${mvp.bot ? '🤖 봇' : '플레이어'}</div></div>
       <div class="mvp-n"><b>${mvp.captures || 0}</b>포로</div>`;
   } else { mvpCard.hidden = true; mvpCard.innerHTML = ''; }
 
@@ -1319,7 +1387,7 @@ function renderResult(force) {
     a.seat - b.seat);
   rankList.innerHTML = ranked.map((p, i) => `<div class="rank-row ${i === 0 && (p.captures || 0) > 0 ? 'first' : ''}">
       <span class="rk">${i + 1}</span><span class="tdot ${p.team}"></span>
-      <span class="rn">${esc(p.name)}${p.id === S.myId && p.name !== '나' ? '<em>나</em>' : ''}</span>
+      <span class="rn">${esc(p.name)}${p.id === S.myId && p.name !== '나' ? '<em>나</em>' : ''}${p.bot && !/봇/.test(p.name) ? '<em>봇</em>' : ''}</span>
       <span class="rs">${p.team === 'blue' ? '청팀 楚' : '적팀 漢'} · <b>${p.captures || 0}</b>포로</span>
     </div>`).join('');
 
@@ -1377,7 +1445,7 @@ function playFlickFx(fx) {
 function applyFx(fx, skipVisual) {
   const now = performance.now();
   if (!fx || !fx.k) return;
-  try { S.fxLog.push({ k: fx.k, pid: fx.pid || fx.a || null, t: Math.round(now) }); if (S.fxLog.length > 80) S.fxLog.shift(); } catch (e) {}
+  try { S.fxLog.push({ k: fx.k, pid: fx.pid || fx.a || null, id: fx.id || null, by: fx.by || null, t: Math.round(now) }); if (S.fxLog.length > 120) S.fxLog.shift(); } catch (e) {}
   if (fx.k === 'flick') {
     if (!S.isHost && fx.pid === S.myId) return; // 내 발사는 로컬에서 이미 연출
     if (!skipVisual) playFlickFx(fx);
@@ -2067,6 +2135,15 @@ $('joinShareBtn').onclick = doShare;
 $('joinCopyBtn').onclick = doCopy;
 $('lobbyShareBtn').onclick = doShare;
 $('lobbyCopyBtn').onclick = doCopy;
+/* 로비 봇 추가/제거 (방장 전용 버튼, 손님에게는 숨김) */
+$('addBotBlue').onclick = () => { Sound.ensure(); hostAddBot('blue'); };
+$('addBotRed').onclick = () => { Sound.ensure(); hostAddBot('red'); };
+for (const el of [teamBlueList, teamRedList]) {
+  el.addEventListener('click', e => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-del]') : null;
+    if (b) { Sound.ensure(); hostRemoveBot(b.getAttribute('data-del')); }
+  });
+}
 $('joinCancelBtn').onclick = () => { Sound.pop(); cancelJoin(); };
 loginForm.addEventListener('submit', e => {
   e.preventDefault();
@@ -2121,7 +2198,7 @@ window.__ak = {
         isHost: S.isHost, hostId: S.hostId, term: S.term, phase: S.phase,
         winner: S.winner, mvp: S.mvp, cdShown: S.cdShown, joining: S.joinPending,
         alive: { blue: teamAlive('blue'), red: teamAlive('red') },
-        players: S.players.map(p => ({ id: p.id, name: p.name, team: p.team, seat: p.seat, ready: !!p.ready, left: !!p.left, bot: !!p.bot, inM: p.inM !== false, captures: p.captures || 0, host: p.id === S.hostId })),
+        players: S.players.map(p => ({ id: p.id, name: p.name, team: p.team, seat: p.seat, ready: !!p.ready, left: !!p.left, bot: !!p.bot, inM: p.inM !== false, captures: p.captures || 0, host: p.id === S.hostId, botAt: p.bot ? Math.round(p.botAt || 0) : 0 })),
         pieces: S.pieces.map(pc => ({ id: pc.id, kind: pc.kind, team: pc.team, owner: pc.owner, ch: pc.ch, x: +pc.x.toFixed(1), y: +pc.y.toFixed(1), vx: +(pc.vx || 0).toFixed(1), vy: +(pc.vy || 0).toFixed(1), alive: !!pc.alive, deadSeq: pc.deadSeq || 0, lastHitBy: pc.lastHitBy || null, coolRemaining: Math.round(coolRemaining(pc, performance.now())) })),
         disp: Array.from(S.disp.entries()).map(([id, p]) => ({ id, x: +p.x.toFixed(1), y: +p.y.toFixed(1) })),
         trays: {
@@ -2156,6 +2233,7 @@ window.__ak = {
     resetCooldowns() { if (!S.isHost) return; for (const pc of S.pieces) pc.coolUntil = 0; },
     pieceById, teamAlive, coolRemaining, fireFlick, switchTeam, hostBeginMatch, hostStartCountdown, hostBeginPlay, hostRematchToLobby, endMatch,
     leaveRoom, netSend, hostStartGame, toggleReady, doRematch, doShare,
+    hostAddBot, hostRemoveBot, hostBotsTick, hostBotFire,
     logs() { return S.fxLog.slice(); }
   }
 };
