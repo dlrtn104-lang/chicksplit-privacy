@@ -5,19 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>핀볼 배틀 — 링크로 같이 하는 복불복 멀티 핀볼</title>
-<meta name="description" content="손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀! 회전 풍차·왕복 바·깔때기 장애물을 뚫고 내려가 마지막까지 살아남아라 (2~8명)">
+<meta name="description" content="손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀! 회전 풍차·십자 풍차·왕복 바·깔때기 장애물 10구간 초장거리 맵을 뚫고 내려가 마지막까지 살아남아라 (2~8명)">
 <meta name="theme-color" content="#0B0F1A">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="핀볼 배틀">
 <meta property="og:title" content="핀볼 배틀 — 같이 하자!">
-<meta property="og:description" content="손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀! 회전 풍차·왕복 바·깔때기 장애물을 뚫고 내려가 마지막까지 살아남아라 (2~8명)">
+<meta property="og:description" content="손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀! 회전 풍차·십자 풍차·왕복 바·깔때기 장애물 10구간 초장거리 맵을 뚫고 내려가 마지막까지 살아남아라 (2~8명)">
 <meta property="og:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="핀볼 배틀 — 같이 하자!">
-<meta name="twitter:description" content="손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀! 회전 풍차·왕복 바·깔때기 장애물을 뚫고 내려가 마지막까지 살아남아라 (2~8명)">
+<meta name="twitter:description" content="손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀! 회전 풍차·십자 풍차·왕복 바·깔때기 장애물 10구간 초장거리 맵을 뚫고 내려가 마지막까지 살아남아라 (2~8명)">
 <meta name="twitter:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/og.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230B0F1A'/%3E%3Ccircle cx='50' cy='50' r='34' fill='none' stroke='%234CC9FF' stroke-width='5'/%3E%3Ccircle cx='50' cy='50' r='22' fill='%23FF5E6C'/%3E%3Ccircle cx='42' cy='42' r='7' fill='%23FFE3DE'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
@@ -59,6 +59,8 @@
         <button class="back-btn" id="homeBack" type="button">‹ 게임 고르기</button>
         <div class="picked-card card" id="pickedCard"></div>
         <button id="makeRoomBtn" class="btn btn-primary btn-xl" type="button">방 만들기 🎉</button>
+        <button id="soloBtn" class="btn btn-ghost btn-xl" type="button">혼자 테스트 ▶</button>
+        <div class="solo-hint">친구 없이 바로 3·2·1 → 긴 맵 · 장애물 · 카메라 3종 · 쳐내기 연습</div>
         <div class="or-line"><span>또는</span></div>
         <div class="code-box card">
           <div class="code-box-title">친구가 알려 준 방 코드로 입장</div>
@@ -114,7 +116,7 @@
           <li><span class="r-ico">⚡</span><span>회전 풍차·왕복 바·깔때기·부스트 패드를 뚫고 내려가요</span></li>
           <li><span class="r-ico">🎯</span><span>남의 공을 OUT 시키면 <b class="plus">+1</b>, 내 공이 빠지면 <b class="minus">−1</b></span></li>
           <li><span class="r-ico">📷</span><span>상단 버튼으로 카메라 뷰 <b>내 공 / 선두 / 전체</b>를 바꿔요</span></li>
-          <li><span class="r-ico">⏱</span><span>90초 제한! 마지막까지 살아남은 공이 우승 🏆</span></li>
+          <li><span class="r-ico">⏱</span><span>2분 30초 제한! 마지막까지 살아남은 공이 우승 🏆</span></li>
         </ul>
       </div>
       <div class="roster card">
@@ -128,7 +130,7 @@
     <!-- ===== GAME ===== -->
     <section id="scr-game" class="screen" hidden>
       <div id="gameHud">
-        <div class="hud-pill" id="hudTimer">⏱ 1:30</div>
+        <div class="hud-pill" id="hudTimer">⏱ 2:30</div>
         <div id="camToggle" class="cam-seg" role="group" aria-label="카메라 뷰">
           <button type="button" class="cam-btn sel" data-cam="me" aria-pressed="true">내 공</button>
           <button type="button" class="cam-btn" data-cam="lead" aria-pressed="false">선두</button>

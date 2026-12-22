@@ -1,4 +1,4 @@
-/* 핀볼 배틀 — 다크 아케이드 · 네온 메탈 (v1.1.0) */
+/* 핀볼 배틀 — 다크 아케이드 · 네온 메탈 (v1.1.1) */
 :root{
   --bg0:#070A12; --bg1:#0B0F1A; --bg2:#121829;
   --panel:rgba(20,27,45,.86); --panel2:rgba(30,40,68,.72);
@@ -188,6 +188,8 @@ ul{list-style:none;}
 @keyframes shake{0%,100%{transform:translateX(0);}20%{transform:translateX(-6px);}40%{transform:translateX(6px);}60%{transform:translateX(-4px);}80%{transform:translateX(4px);}}
 
 .picked-card{display:flex; gap:12px; align-items:center; margin-bottom:14px; border-color:rgba(76,201,255,.32); background:linear-gradient(135deg, rgba(24,38,68,.95), rgba(12,18,34,.95));}
+#soloBtn{margin-top:10px;}
+.solo-hint{text-align:center; font-size:12px; font-weight:800; color:var(--muted); margin:8px 2px 0; word-break:keep-all;}
 .or-line{display:flex; align-items:center; gap:10px; color:var(--muted); font-size:12.5px; font-weight:800; margin:14px 0;}
 .or-line::before,.or-line::after{content:""; flex:1; height:1px; background:var(--line2);}
 

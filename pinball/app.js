@@ -1,5 +1,5 @@
 /* ============================================================
-   핀볼 배틀 — app.js (v1.1.0)
+   핀볼 배틀 — app.js (v1.1.1)
    서버 없이 공개 MQTT-over-WSS 릴레이(mesh)로 방을 동기화한다.
    방장(방을 만든 사람)이 물리 시뮬레이션을 돌리고 16Hz 스냅샷을
    publish하면, 참가자들은 보간해서 그리고 자기 터치를 'hit'로 보낸다.
@@ -10,14 +10,27 @@
    - 움직이는 장애물은 라운드 경과 시간(roundTau)의 순수 함수 → 스냅샷 동기화 불필요
    - 카메라 스크롤 추적(내 공 / 선두 / 전체 보기 3종) + 우측 미니맵
    - 다크 아케이드 / 네온 메탈 비주얼
+
+   v1.1.1:
+   - 혼자 테스트(1인 연습): 홈 「혼자 테스트 ▶」 → 바로 3·2·1 카운트다운 →
+     긴 맵·장애물·카메라 3종·쳐내기/진동 연습, 아웃되면 바로 결과·다시 하기
+   - 방장 시작 UX: 방장 입장 시 자동 레디, 2명 이상이면 방장 제외 친구 전원 레디로 시작 ▶ 활성화,
+     레디 안 한 친구가 있으면 「OO 등 n명 레디 대기」 표시
+   - 안드로이드 앱 브리지 window.PinballBridge: vibrate / share / copy / setScreen
+   - 초장거리 맵 확장(100 x 720, 10개 플레이 구간 + OUT): 회전 풍차 1 → V 깔때기 +
+     슬라이딩 바 → 중앙 분할 다이아몬드 웨지(좌우 갈림길) + 소형 풍차 2 → 지그재그 램프 3단 +
+     부스트 패드 → 십자(4날) 회전 풍차 → 역회전 대형 풍차 2개 + 슬라이딩 바 2·3 →
+     중간 범퍼 클러스터 → 하단 대형 범퍼 트라이앵글 + 촘촘한 핀 밭 + 최종 슬라이딩 바 → OUT
+   - ROUND_MS 150000 (2분 30초)
    ============================================================ */
 (() => {
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.1.0';
-const W = 100, H = 440, R = 5.4, G = 90, MAXSP = 205;
-const ROUND_MS = 90000, CD_GO = 3000, CD_TOTAL = 3600, SNAP_MS = 62;
+const VERSION = '1.1.1';
+const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/';
+const W = 100, H = 720, R = 5.4, G = 90, MAXSP = 205;
+const ROUND_MS = 150000, CD_GO = 3000, CD_TOTAL = 3600, SNAP_MS = 62;
 const MAX_PLAYERS = 8;
 const MIN_VIEW_H = 150;      // 추적 카메라에서 데스크톱·가로 화면이 과도하게 확대되지 않도록 하는 최소 보이는 세로(월드 단위)
 const TOPIC_BASE = 'chickpin/v1/';
@@ -53,68 +66,104 @@ const HUE = {
   steel:  { main: '#9FB0D0', hi: '#F2F6FF', dark: '#3A4664' }
 };
 
-/* ---------- MAP (100 x 440) ----------
-  ① y  26~ 70  상단 핀 밭 (스타트 분산)
-  ② y  80~134  회전 풍차 1 + 좌우 코랄 범퍼
-  ③ y 136~205  V자 깔때기 + 좌우 왕복 슬라이딩 바
-  ④ y 208~276  지그재그 경사 램프 2개 + 중앙 핀 + 부스트 패드
-  ⑤ y 282~332  회전 풍차 2 (역회전)
-  ⑥ y 338~420  코랄 범퍼 클러스터 + 촘촘한 핀 밭 + 하단 슬라이딩 바
-  ⑦ y 426~440  OUT 거터 4구멍
+/* ---------- MAP (100 x 720) — 10개 플레이 구간 + OUT ----------
+   ① y   0~ 82  상단 핀 밭 (스타트 분산)
+   ② y  82~142  회전 풍차 1 + 좌우 코랄 범퍼
+   ③ y 142~214  V자 깔때기 + 왕복 슬라이딩 바 1
+   ④ y 214~292  중앙 분할 다이아몬드 웨지(좌우 갈림길) + 좌우 소형 풍차 + 핀 미로
+   ⑤ y 292~360  지그재그 경사 램프 1단 + 중앙 핀 + 부스트 패드 2
+   ⑥ y 360~428  지그재그 경사 램프 2단 + 중앙 핀 + 부스트 패드 2
+   ⑦ y 428~496  십자(4날) 회전 풍차 + 경사 램프
+   ⑧ y 496~582  역회전 대형 풍차 2개 + 왕복 슬라이딩 바 2·3
+   ⑨ y 582~636  부스트 패드 2 + 중간 코랄 범퍼 클러스터
+   ⑩ y 636~706  하단 대형 범퍼 트라이앵글 + 촘촘한 핀 밭 + 최종 슬라이딩 바
+   ⑪ y 706~720  OUT 거터 4구멍
 */
 const PINS = (() => {
   const p = [];
   const small = (x, y, r = 2.3) => p.push({ x, y, r, big: false });
   const big = (x, y, r = 6.6) => p.push({ x, y, r, big: true });
   // ① 상단 핀 밭
-  [16, 33, 50, 67, 84].forEach(x => small(x, 32));
-  [24.5, 41.5, 58.5, 75.5].forEach(x => small(x, 47));
-  [16, 33, 50, 67, 84].forEach(x => small(x, 62));
+  [16, 33, 50, 67, 84].forEach(x => small(x, 34));
+  [24.5, 41.5, 58.5, 75.5].forEach(x => small(x, 50));
+  [16, 33, 50, 67, 84].forEach(x => small(x, 66));
   // ② 상단 코랄 범퍼 (풍차 1 좌우)
-  big(18, 86, 5.8); big(82, 86, 5.8);
-  // ④ 지그재그 챔버 중앙 핀
-  small(50, 250);
-  // ⑥ 하단 코랄 범퍼 클러스터
-  big(26, 342, 6.6); big(74, 342, 6.6); big(50, 358, 7.0);
-  // ⑥ 하단 촘촘한 핀 밭
-  [16, 33, 50, 67, 84].forEach(x => small(x, 380, 2.2));
-  [24.5, 41.5, 58.5, 75.5].forEach(x => small(x, 395, 2.2));
+  big(18, 92, 5.8); big(82, 92, 5.8);
+  // ④ 다이아몬드 웨지 아래 핀 미로
+  small(50, 294, 2.2);
+  // ⑤⑥ 지그재그 램프 사이 중앙 핀
+  small(50, 336); small(50, 400);
+  // ⑨ 중간 코랄 범퍼 클러스터
+  big(28, 612, 6.0); big(72, 612, 6.0); big(50, 628, 6.2);
+  // ⑩ 하단 대형 범퍼 트라이앵글
+  big(50, 650, 6.8); big(28, 666, 5.8); big(72, 666, 5.8);
+  // ⑩ 하단 촘촘한 핀 밭
+  [16, 33, 50, 67, 84].forEach(x => small(x, 682, 2.0));
+  [24.5, 41.5, 58.5, 75.5].forEach(x => small(x, 697, 2.0));
   return p;
 })();
 
 /* 정적 경사 벽 / 깔때기 (캡슐 충돌) */
 const WALLS = [
   // ③ V자 깔때기 (양쪽 벽에서 중앙 배출구로)
-  { ax: 2, ay: 136, bx: 39, by: 178, r: 2.3, e: 0.42, mu: 0.25, hue: 'amber' },
-  { ax: 98, ay: 136, bx: 61, by: 178, r: 2.3, e: 0.42, mu: 0.25, hue: 'amber' },
-  // ④ 지그재그 경사 램프
-  { ax: 4, ay: 214, bx: 62, by: 236, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
-  { ax: 96, ay: 250, bx: 38, by: 272, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' }
+  { ax: 2, ay: 144, bx: 39, by: 186, r: 2.3, e: 0.42, mu: 0.25, hue: 'amber' },
+  { ax: 98, ay: 144, bx: 61, by: 186, r: 2.3, e: 0.42, mu: 0.25, hue: 'amber' },
+  // ④ 중앙 분할 다이아몬드 웨지 (좌우 갈림길)
+  { ax: 50, ay: 214, bx: 14, by: 246, r: 2.2, e: 0.62, mu: 0.2, hue: 'violet' },
+  { ax: 14, ay: 246, bx: 50, by: 278, r: 2.2, e: 0.62, mu: 0.2, hue: 'rose' },
+  { ax: 50, ay: 278, bx: 86, by: 246, r: 2.2, e: 0.62, mu: 0.2, hue: 'violet' },
+  { ax: 86, ay: 246, bx: 50, by: 214, r: 2.2, e: 0.62, mu: 0.2, hue: 'rose' },
+  // ⑤⑥⑦ 지그재그 경사 램프 3단
+  { ax: 4, ay: 300, bx: 62, by: 322, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
+  { ax: 96, ay: 336, bx: 38, by: 358, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
+  { ax: 4, ay: 372, bx: 62, by: 394, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
+  { ax: 96, ay: 400, bx: 38, by: 422, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' },
+  { ax: 4, ay: 480, bx: 50, by: 500, r: 2.4, e: 0.72, mu: 0.18, hue: 'cyan' }
 ];
 
 /* 움직이는 장애물 — 라운드 경과 시간(tau 초)의 순수 함수로 위치가 결정된다 */
 const MOVERS = [
-  { kind: 'spin',  cx: 50, cy: 112, len: 20, r: 2.2, omega: 2.0,  phase: 0,      e: 0.8, mu: 0.42, hue: 'coral' },
-  { kind: 'spin',  cx: 50, cy: 308, len: 20, r: 2.2, omega: -2.4, phase: 0.7,    e: 0.8, mu: 0.42, hue: 'violet' },
-  { kind: 'slide', cx: 50, y: 198,  half: 13, amp: 20, r: 2.2, omega: 1.6,  phase: 0,      e: 0.78, mu: 0.5, hue: 'gold' },
-  { kind: 'slide', cx: 50, y: 412,  half: 12, amp: 18, r: 2.1, omega: 2.1,  phase: Math.PI, e: 0.78, mu: 0.5, hue: 'cyan' }
+  // ② 회전 풍차 1
+  { kind: 'spin',  cx: 50, cy: 118, len: 20, r: 2.2, omega: 2.0,  phase: 0,      e: 0.8, mu: 0.42, hue: 'coral' },
+  // ③ 왕복 슬라이딩 바 1
+  { kind: 'slide', cx: 50, y: 202,  half: 13, amp: 20, r: 2.2, omega: 1.6,  phase: 0,      e: 0.78, mu: 0.5, hue: 'gold' },
+  // ④ 다이아몬드 좌우 소형 풍차 (역회전)
+  { kind: 'spin',  cx: 20, cy: 288, len: 8,  r: 1.8, omega: 3.0,  phase: 0.4,    e: 0.8, mu: 0.4, hue: 'rose' },
+  { kind: 'spin',  cx: 80, cy: 288, len: 8,  r: 1.8, omega: -3.0, phase: 1.1,    e: 0.8, mu: 0.4, hue: 'rose' },
+  // ⑦ 십자(4날) 회전 풍차 — 90° 어긋난 두 날개를 같은 각속도로
+  { kind: 'spin',  cx: 50, cy: 458, len: 12, r: 2.0, omega: 2.6,  phase: 0,      e: 0.8, mu: 0.42, hue: 'cyan' },
+  { kind: 'spin',  cx: 50, cy: 458, len: 12, r: 2.0, omega: 2.6,  phase: Math.PI / 2, e: 0.8, mu: 0.42, hue: 'cyan' },
+  // ⑧ 역회전 대형 풍차 2개
+  { kind: 'spin',  cx: 24, cy: 526, len: 12, r: 2.2, omega: 2.2,  phase: 0,      e: 0.8, mu: 0.42, hue: 'violet' },
+  { kind: 'spin',  cx: 76, cy: 526, len: 12, r: 2.2, omega: -2.2, phase: 0,      e: 0.8, mu: 0.42, hue: 'violet' },
+  // ⑧ 왕복 슬라이딩 바 2·3
+  { kind: 'slide', cx: 50, y: 556, half: 12, amp: 18, r: 2.1, omega: 1.9,  phase: 0,      e: 0.78, mu: 0.5, hue: 'gold' },
+  { kind: 'slide', cx: 50, y: 574, half: 11, amp: 20, r: 2.0, omega: -1.8, phase: Math.PI / 2, e: 0.78, mu: 0.5, hue: 'cyan' },
+  // ⑩ 최종 슬라이딩 바
+  { kind: 'slide', cx: 50, y: 703, half: 11, amp: 18, r: 1.8, omega: 2.4,  phase: 0,      e: 0.78, mu: 0.5, hue: 'coral' }
 ];
 
 /* 부스트 패드 — 닿으면 위쪽 대각선으로 쏘아 올린다 */
 const PADS = [
-  { id: 'p1', x: 84, y: 240, r: 4.6, kickX: -118, kickY: -24 },
-  { id: 'p2', x: 16, y: 273, r: 4.6, kickX: 118,  kickY: -24 }
+  // ⑤ 지그재그 램프 1단 (오른쪽 램프 위에서 왼쪽으로 쏨 — 착지점이 램프 경사를 타고 흘러내림)
+  { id: 'p1', x: 86, y: 304, r: 4.6, kickX: -118, kickY: -24 },
+  // ⑨ 중간 범퍼 클러스터 위 (구석에서 왼쪽 아래로 — 핑퐁 루프 없음)
+  { id: 'p2', x: 84, y: 590, r: 4.6, kickX: -95, kickY: -24 }
 ];
 
-/* 구간별 조명 색 (렌더링용) */
+/* 구간별 조명 색 (렌더링용) — 10개 플레이 구간 + OUT */
 const ZONES = [
-  { y0: 0,   y1: 80,  top: '#0C1526', bot: '#0F1B30', accent: '#4CC9FF' },
-  { y0: 80,  y1: 138, top: '#14122B', bot: '#1B1638', accent: '#A78BFA' },
-  { y0: 138, y1: 208, top: '#1B140E', bot: '#241A10', accent: '#FFA24C' },
-  { y0: 208, y1: 282, top: '#0C1B1E', bot: '#0F2529', accent: '#3EE6B0' },
-  { y0: 282, y1: 338, top: '#1A1126', bot: '#241432', accent: '#FF7AC8' },
-  { y0: 338, y1: 426, top: '#1A1610', bot: '#242017', accent: '#FFD24C' },
-  { y0: 426, y1: 440, top: '#260B12', bot: '#3A0E18', accent: '#FF4D5E' }
+  { y0: 0,   y1: 82,  top: '#0C1526', bot: '#0F1B30', accent: '#4CC9FF' },
+  { y0: 82,  y1: 142, top: '#14122B', bot: '#1B1638', accent: '#A78BFA' },
+  { y0: 142, y1: 214, top: '#1B140E', bot: '#241A10', accent: '#FFA24C' },
+  { y0: 214, y1: 292, top: '#1A1026', bot: '#261334', accent: '#FF4D8D' },
+  { y0: 292, y1: 360, top: '#0C1B1E', bot: '#0F2529', accent: '#3EE6B0' },
+  { y0: 360, y1: 428, top: '#0E1A2A', bot: '#122138', accent: '#4CC9FF' },
+  { y0: 428, y1: 496, top: '#14122B', bot: '#1D183C', accent: '#A78BFA' },
+  { y0: 496, y1: 582, top: '#1A1126', bot: '#241432', accent: '#FF7AC8' },
+  { y0: 582, y1: 636, top: '#1B140E', bot: '#241A10', accent: '#FFA24C' },
+  { y0: 636, y1: 706, top: '#1A1610', bot: '#242017', accent: '#FFD24C' },
+  { y0: 706, y1: 720, top: '#260B12', bot: '#3A0E18', accent: '#FF4D5E' }
 ];
 
 /* 게임 목록 구조 — 나중에 다른 복불복 게임을 여기에 추가 */
@@ -122,7 +171,7 @@ const GAMES = [
   {
     id: 'pinball',
     title: '핀볼 배틀',
-    desc: '회전 풍차·왕복 바·깔때기 장애물을 뚫고 내려가는 멀티 핀볼 · 2~8명',
+    desc: '회전 풍차·십자 풍차·왕복 바·깔때기 장애물을 뚫고 내려가는 초장거리 멀티 핀볼 · 2~8명',
     tag: '지금 플레이 가능',
     available: true
   }
@@ -172,7 +221,7 @@ function loadCamMode() {
 const S = {
   ver: VERSION,
   screen: 'home', sub: 'pick', pickedGame: null,
-  room: null, creator: false,
+  room: null, creator: false, solo: false, soloResult: null,
   myId: (() => {
     try { let v = sessionStorage.getItem('chickpin.id'); if (!v) { v = 'p' + Math.random().toString(36).slice(2, 8); sessionStorage.setItem('chickpin.id', v); } return v; }
     catch (e) { return 'p' + Math.random().toString(36).slice(2, 8); }
@@ -229,13 +278,27 @@ function toast(msg, ms) {
   toastEl.textContent = msg; toastEl.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, ms || 2400);
 }
-function vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+function vibrate(ms) {
+  try {
+    // 안드로이드 앱: 네이티브 Vibrator/VibrationEffect 로 묵직하게
+    if (window.PinballBridge && typeof window.PinballBridge.vibrate === 'function') {
+      window.PinballBridge.vibrate(typeof ms === 'number' ? String(ms) : JSON.stringify(ms));
+      return;
+    }
+    if (navigator.vibrate) navigator.vibrate(ms);
+  } catch (e) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e2) {} }
+}
 function shakeEl(el) { if (!el) return; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
 function findP(id) { for (const p of S.players) if (p.id === id) return p; return null; }
 function meP() { return findP(S.myId); }
 function colorOf(p) { return COLORS[((p && p.color) | 0) % COLORS.length]; }
 function codeTilesHTML(code) { return Array.from(code || '').map(ch => `<span class="code-tile">${esc(ch)}</span>`).join(''); }
-function shareLink() { return location.origin + location.pathname + '?room=' + (S.room || ''); }
+function isNativeApp() { return !!window.PinballBridge || location.hostname === 'appassets.androidplatform.net'; }
+function shareLink() {
+  // 앱에서는 로컬 번들이라 주소가 appassets.androidplatform.net → 공개 웹 링크로 공유한다
+  const base = isNativeApp() ? PUBLIC_URL : (location.origin + location.pathname);
+  return base + '?room=' + (S.room || '');
+}
 function shareText() {
   return `🔮 핀볼 배틀 같이 하자!\n손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀\n방 코드: ${S.room}`;
 }
@@ -286,6 +349,7 @@ document.addEventListener('pointerdown', () => Sound.ensure(), { passive: true }
    ============================================================ */
 function showScreen(name) {
   S.screen = name;
+  try { if (window.PinballBridge && typeof window.PinballBridge.setScreen === 'function') window.PinballBridge.setScreen(name); } catch (e) {}
   scrHome.hidden = name !== 'home';
   scrJoin.hidden = name !== 'join';
   scrLobby.hidden = name !== 'lobby';
@@ -297,6 +361,7 @@ function updateNetPill() {
   let ok = 0, total = NET.clients.size;
   for (const rec of NET.clients.values()) if (rec.ok) ok++;
   netPill.classList.remove('on', 'mid', 'off');
+  if (S.solo) { netPill.hidden = true; roomPill.hidden = false; roomPill.textContent = '1인 테스트'; return; }
   if (!NET.room) { netPill.hidden = true; }
   else {
     netPill.hidden = false;
@@ -383,6 +448,35 @@ function makeRoom() {
   Sound.ensure(); Sound.ready(true); vibrate(15);
   enterRoom(genCode(), { asCreator: true });
 }
+/* ---------- 1인 테스트 (혼자 연습) ---------- */
+function startSolo() {
+  Sound.ensure(); Sound.ready(true); vibrate(15);
+  if (NET.room) netDisconnect();
+  resetRoomState();
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  S.solo = true; S.creator = false;
+  S.isHost = true; S.hostId = S.myId; S.term = 1;
+  S.joined = true; S.joinPending = false;
+  S.myName = normalizeName(S.profile && S.profile.name) || '나';
+  S.myColor = (((S.profile && S.profile.color) | 0) % COLORS.length + COLORS.length) % COLORS.length;
+  S.players = [{ id: S.myId, name: S.myName, color: S.myColor, score: 0, ready: true, alive: false, outOrder: 0, seat: 0, inRound: false, left: false, joinedAt: Date.now() }];
+  S.phase = 'lobby'; S.round = 0; S.rank = [];
+  S.lastSeen[S.myId] = performance.now();
+  updateNetPill();
+  soloStartRound();
+}
+function soloStartRound() {
+  if (!S.solo) return;
+  Sound.ensure(); vibrate(20);
+  clearTimeout(HOST.cdTimer); HOST.cdTimer = null;
+  S.round++; S.phase = 'countdown'; S.rank = []; S.resultKey = '';
+  HOST.outN = 0; HOST.finishAt = 0; HOST.sim = null; S.soloResult = null;
+  for (const p of S.players) { p.score = 0; p.alive = true; p.inRound = true; p.outOrder = 0; p.ready = true; p.left = false; }
+  clearViewFx(); S.cdActive = false; countdown.hidden = true; resultOverlay.hidden = true;
+  syncScreenFromPhase();
+  startCountdownUI();
+  HOST.cdTimer = setTimeout(() => hostBeginPlay(), CD_GO);
+}
 
 /* ---------- JOIN ---------- */
 function renderColorRow() {
@@ -459,7 +553,7 @@ function joinSuccess() {
 function creatorJoin() {
   clearInterval(JOIN.helloTimer); JOIN.helloTimer = null;
   S.isHost = true; S.hostId = S.myId; S.term = 1; S.phase = 'lobby'; S.round = 0; S.rank = [];
-  S.players = [{ id: S.myId, name: S.myName, color: S.myColor, score: 0, ready: false, alive: false, outOrder: 0, seat: 0, inRound: false, left: false, joinedAt: Date.now() }];
+  S.players = [{ id: S.myId, name: S.myName, color: S.myColor, score: 0, ready: true, alive: false, outOrder: 0, seat: 0, inRound: false, left: false, joinedAt: Date.now() }];
   S.joined = true; S.joinPending = false; S.joinT0 = 0;
   S.lastSeen[S.myId] = performance.now();
   saveProfile({ name: S.myName, color: S.myColor });
@@ -544,20 +638,34 @@ function renderLobbyActions() {
   }
   if (S.isHost) {
     const n = S.players.length;
-    const notReady = S.players.filter(p => !p.ready).length;
-    const canStart = n >= 2 && notReady === 0;
-    const startLabel = n < 2 ? '친구를 기다리는 중…' : (notReady > 0 ? `${notReady}명 더 레디하면 시작` : '시작 ▶');
-    const hint = n < 2 ? '링크를 카톡으로 뿌려 친구를 부르세요!' : (notReady > 0 ? '전원이 레디하면 시작 버튼이 켜져요' : '전원 레디 완료! 시작을 눌러요');
+    // 방장은 자동 레디 → 레디 대기는 방장을 제외한 친구만 센다
+    const waiting = S.players.filter(p => p.id !== S.hostId && !p.left && !p.ready);
+    const canStart = n >= 2 && waiting.length === 0;
+    let startLabel;
+    if (n < 2) startLabel = '친구를 기다리는 중…';
+    else if (waiting.length === 1) startLabel = `${waiting[0].name} 레디 대기`;
+    else if (waiting.length > 1) startLabel = `${waiting[0].name} 등 ${waiting.length}명 레디 대기`;
+    else startLabel = '시작 ▶';
+    const hint = n < 2
+      ? '링크를 카톡으로 뿌려 친구를 부르세요! 혼자면 「혼자 테스트 ▶」'
+      : (waiting.length
+          ? `${waiting.map(p => p.name).join(', ')}님이 레디하면 바로 시작할 수 있어요`
+          : '전원 레디 완료! 시작을 눌러요');
     lobbyActions.innerHTML = `
-      <button id="readyBtn" class="btn ${me.ready ? 'btn-ready-on' : 'btn-ghost'}" type="button">${me.ready ? '레디 완료 ✓ (누르면 취소)' : '레디하기 🙋'}</button>
+      <div class="lobby-hint host-auto">👑 방장은 자동 레디 ✓</div>
       <button id="startBtn" class="btn btn-primary btn-xl" type="button" ${canStart ? '' : 'disabled'}>${esc(startLabel)}</button>
       <div class="lobby-hint" id="startHint">${esc(hint)}</div>`;
-    $('readyBtn').onclick = toggleReady;
     $('startBtn').onclick = hostStartGame;
   } else {
     const hostP = findP(S.hostId);
-    const allReady = S.players.length >= 2 && S.players.every(p => p.ready);
-    const hint = allReady ? '전원 레디 완료! 방장이 시작하길 기다리는 중…' : (hostP ? `${hostP.name} 방장이 시작하면 출발!` : '방장을 기다리는 중…');
+    const othersWaiting = S.players.filter(p => p.id !== S.hostId && p.id !== S.myId && !p.left && !p.ready);
+    const allReady = S.players.length >= 2 && othersWaiting.length === 0 && !!me.ready;
+    let hint;
+    if (allReady) hint = '전원 레디 완료! 방장이 시작하길 기다리는 중…';
+    else if (S.players.length < 2) hint = '방장이 친구를 기다리는 중…';
+    else if (!me.ready) hint = '레디! 를 누르면 방장이 바로 시작할 수 있어요';
+    else if (othersWaiting.length) hint = `${othersWaiting[0].name} 등 ${othersWaiting.length}명 레디 대기`;
+    else hint = hostP ? `${hostP.name} 방장이 시작하면 출발!` : '방장을 기다리는 중…';
     lobbyActions.innerHTML = `
       <button id="readyBtn" class="btn btn-xl ${me.ready ? 'btn-ready-on' : 'btn-ghost'}" type="button">${me.ready ? '레디 완료 ✓ (누르면 취소)' : '레디! 🙋'}</button>
       <div class="lobby-hint">${esc(hint)}</div>`;
@@ -566,11 +674,11 @@ function renderLobbyActions() {
 }
 function toggleReady() {
   if (!S.joined || S.phase !== 'lobby') return;
+  if (S.isHost) return; // 방장은 자동 레디
   const me = meP(); if (!me) return;
   const want = !me.ready;
   Sound.ensure(); Sound.ready(want); vibrate(12);
-  if (S.isHost) { me.ready = want; bcastState(); renderLobby(); }
-  else { me.ready = want; renderLobby(); netSend({ t: 'ready', id: S.myId, r: want }); }
+  me.ready = want; renderLobby(); netSend({ t: 'ready', id: S.myId, r: want });
 }
 function onRosterChanged() {
   if (S.screen === 'lobby') renderLobby();
@@ -608,7 +716,12 @@ function renderResultOverlay() {
   resultOverlay.hidden = false;
   const rankP = S.rank.map(id => findP(id)).filter(Boolean);
   const winner = rankP[0];
-  if (winner) {
+  if (S.solo) {
+    const sr = S.soloResult || { survivedMs: 0, out: true };
+    const sec = Math.max(0, Math.min(ROUND_MS, sr.survivedMs)) / 1000;
+    resultWinner.textContent = sr.out ? '1인 테스트 · 아웃!' : `1인 테스트 · ${fmtTime(ROUND_MS)} 완주! 🎉`;
+    resultSub.textContent = sr.out ? `${sec.toFixed(1)}초 버텼어요 · 긴 맵 · 장애물 · 카메라 3종 확인` : '끝까지 살아남았어요!';
+  } else if (winner) {
     resultWinner.textContent = `🏆 ${winner.name} 우승!`;
     resultSub.textContent = `${S.round}번째 판 · ${winner.score}점`;
   } else {
@@ -623,11 +736,22 @@ function renderResultOverlay() {
       <span class="p-dot" style="background:${c.bg}"></span>
       <span class="rn">${esc(p.name)}${p.id === S.myId ? ' (나)' : ''}</span>
       <span class="rs">${p.score > 0 ? '+' : ''}${p.score}점</span>
-      <span class="rt">${p.left ? '나감' : (p.alive ? '생존 🏆' : (i === 0 ? '최후의 1인 🏆' : '아웃'))}</span>
+      <span class="rt">${S.solo ? (p.alive ? '생존 🏆' : '아웃') : (p.left ? '나감' : (p.alive ? '생존 🏆' : (i === 0 ? '최후의 1인 🏆' : '아웃')))}</span>
     </div>`;
   }).join('');
-  if (S.isHost) { rematchBtn.textContent = '한 판 더 🔁'; resultHint.textContent = '누르면 모두 다시 레디부터!'; }
-  else { rematchBtn.textContent = '한 판 더 요청 🔁'; resultHint.textContent = '누르면 방장에게 한 판 더 요청을 보내요'; }
+  if (S.solo) {
+    rematchBtn.textContent = '다시 하기 🔁';
+    $('resultShareBtn').textContent = '🏠 홈으로';
+    resultHint.textContent = '누르면 바로 3·2·1 카운트다운!';
+  } else if (S.isHost) {
+    rematchBtn.textContent = '한 판 더 🔁';
+    $('resultShareBtn').textContent = '💬 링크 공유';
+    resultHint.textContent = '누르면 모두 다시 레디부터!';
+  } else {
+    rematchBtn.textContent = '한 판 더 요청 🔁';
+    $('resultShareBtn').textContent = '💬 링크 공유';
+    resultHint.textContent = '누르면 방장에게 한 판 더 요청을 보내요';
+  }
   const key = `${S.round}|${S.rank.join(',')}|${rankP.map(p => p.score).join(',')}`;
   if (S.resultKey !== key) {
     S.resultKey = key;
@@ -817,10 +941,14 @@ function clearViewFx() {
   S.cam.y = 0; S.cam.init = false; S.lastTau = 0;
 }
 function hostStartGame() {
-  if (!S.isHost || S.phase !== 'lobby') return;
+  if (!S.isHost || S.phase !== 'lobby' || S.solo) return;
   const n = S.players.filter(p => !p.left).length;
-  const notReady = S.players.filter(p => !p.ready).length;
-  if (n < 2 || notReady > 0) { toast(n < 2 ? '친구가 들어오면 시작할 수 있어요!' : `${notReady}명 더 레디하면 시작!`); return; }
+  // 방장은 자동 레디 — 방장 제외 친구 전원이 레디하면 시작
+  const waiting = S.players.filter(p => p.id !== S.hostId && !p.left && !p.ready);
+  if (n < 2 || waiting.length > 0) {
+    toast(n < 2 ? '친구가 들어오면 시작할 수 있어요!' : `${waiting[0].name} 등 ${waiting.length}명 레디 대기 중!`);
+    return;
+  }
   Sound.ensure(); vibrate(20);
   S.round++; S.phase = 'countdown'; S.rank = []; S.resultKey = '';
   HOST.outN = 0; HOST.finishAt = 0; HOST.sim = null;
@@ -839,6 +967,7 @@ function hostBeginPlay() {
   if (!S.isHost || S.phase !== 'countdown') return;
   S.phase = 'playing';
   const now = performance.now();
+  if (S.solo) S.soloResult = null;
   HOST.startedAt = now; HOST.lastSimTick = now; HOST.finishAt = 0; HOST.outN = 0; HOST.snapSeq = 0;
   const roster = S.players.filter(p => p.inRound && !p.left);
   const n = roster.length;
@@ -857,13 +986,14 @@ function hostRematch() {
   HOST.sim = null; HOST.finishAt = 0; HOST.outN = 0;
   clearViewFx(); S.cdActive = false; countdown.hidden = true;
   S.players = S.players.filter(p => !p.left);
-  for (const p of S.players) { p.score = 0; p.ready = false; p.alive = false; p.outOrder = 0; p.inRound = false; }
+  for (const p of S.players) { p.score = 0; p.ready = p.id === S.myId; p.alive = false; p.outOrder = 0; p.inRound = false; }
   bcastState();
   syncScreenFromPhase();
   Sound.ready(true);
 }
 function hostFinish() {
   if (S.phase !== 'playing') return;
+  if (S.solo && !S.soloResult) S.soloResult = { survivedMs: ROUND_MS, out: false };
   S.phase = 'result';
   const inRound = S.players.filter(p => p.inRound);
   const alive = inRound.filter(p => p.alive && !p.left).sort((a, b) => b.score - a.score || a.seat - b.seat);
@@ -916,14 +1046,18 @@ function outBall(ball, now) {
   const p = findP(ball.pid);
   if (p) { p.alive = false; p.outOrder = ++HOST.outN; }
   let by = null, self = false;
-  if (ball.lastTouchBy) {
+  if (!S.solo && ball.lastTouchBy) {
     if (ball.lastTouchBy === ball.pid) { self = true; by = ball.pid; if (p) p.score -= 1; }
     else { const a = findP(ball.lastTouchBy); if (a && a.inRound && !a.left) { by = a.id; a.score += 1; } }
   }
   fxBroadcast({ k: 'out', pid: ball.pid, by, self, x: r1(clamp(ball.x, 8, W - 8)), y: H - 7 }, false);
   bcastState();
   const alive = S.players.filter(q => q.inRound && q.alive && !q.left).length;
-  if (alive <= 1 && !HOST.finishAt) HOST.finishAt = now + 900;
+  if (S.solo) {
+    // 1인 테스트: 공이 아웃되면 바로 결과·다시 하기 화면으로
+    S.soloResult = { survivedMs: Math.max(0, now - HOST.startedAt), out: true };
+    if (!HOST.finishAt) HOST.finishAt = now + 420;
+  } else if (alive <= 1 && !HOST.finishAt) HOST.finishAt = now + 900;
   onRosterChanged();
 }
 function applyHitToBall(byId, ball, ix, iy) {
@@ -1013,10 +1147,10 @@ function stepPhysics(dt, now, tau) {
           b.x = p.x + nx * min; b.y = p.y + ny * min;
           const vn = b.vx * nx + b.vy * ny;
           if (vn < 0) {
-            const e = p.big ? 1.1 : 0.8;
+            const e = p.big ? 0.95 : 0.8;
             b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
             if (p.big) {
-              b.vx += (Math.random() - 0.5) * 10; b.vy += (Math.random() - 0.5) * 6;
+              b.vx += (Math.random() - 0.5) * 5; b.vy += (Math.random() - 0.5) * 3;
             } else {
               b.vx += (Math.random() - 0.5) * 2.5;
             }
@@ -1152,6 +1286,7 @@ function becomeHost() {
   dlog('becomeHost', 'term', (S.term || 0) + 1, 'phase', S.phase);
   S.isHost = true; S.hostId = S.myId; S.term = (S.term || 0) + 1;
   S.players = S.players.filter(p => !p.left);
+  { const mp = findP(S.myId); if (mp && S.phase === 'lobby') mp.ready = true; } // 새 방장 자동 레디
   S.lastSeen[S.myId] = performance.now();
   const now = performance.now();
   if (S.phase === 'playing') {
@@ -1962,35 +2097,38 @@ function drawGestureAim(ctx) {
   ctx.restore();
 }
 
-/* 우측 미니맵 — 전체 맵 0~H 진행 막대 + 생존 공 + 뷰포트 + OUT 존 */
+/* 우측 미니맵 — 전체 맵 0~H 진행 막대 + 구간 눈금 + 생존 공 + 현재 뷰포트 + OUT 존 */
 function drawMinimap(ctx, now, tau) {
   const lay = S.lay; if (!lay) return;
   if (S.viewH >= H - 1) return; // 전체 보기에서는 맵 전체가 이미 보임
   const h = lay.cssH;
-  const mw = 8, top = 12, bot = h - 12, mh = bot - top;
-  const x0 = lay.ox + W * lay.scale - 17;
+  const mw = 10, top = 12, bot = h - 12, mh = bot - top;
+  const x0 = lay.ox + W * lay.scale - 18;
   ctx.save();
-  roundRectPath(ctx, x0, top, mw, mh, 4); ctx.fillStyle = 'rgba(6,10,20,.62)'; ctx.fill();
-  ctx.save(); roundRectPath(ctx, x0, top, mw, mh, 4); ctx.clip();
+  // 미니맵 배경 + 네온 외곽 글로우
+  roundRectPath(ctx, x0, top, mw, mh, 5); ctx.fillStyle = 'rgba(6,10,20,.68)'; ctx.fill();
+  ctx.save(); roundRectPath(ctx, x0, top, mw, mh, 5); ctx.clip();
   // OUT 존
   const outH = Math.max(3, mh * 14 / H);
-  ctx.fillStyle = 'rgba(255,77,94,.6)'; ctx.fillRect(x0, bot - outH, mw, outH);
-  // 구간 눈금
+  ctx.fillStyle = 'rgba(255,77,94,.65)'; ctx.fillRect(x0, bot - outH, mw, outH);
+  // 구간 눈금 + 구간별 색 띠
   for (let i = 1; i < ZONES.length - 1; i++) {
     const zy = top + mh * ZONES[i].y0 / H;
-    ctx.fillStyle = hexA(ZONES[i].accent, 0.45); ctx.fillRect(x0, zy - 0.4, mw, 0.8);
+    ctx.fillStyle = hexA(ZONES[i].accent, 0.45); ctx.fillRect(x0, zy - 0.5, mw, 1.0);
+    const zNext = top + mh * ZONES[i].y1 / H;
+    ctx.fillStyle = hexA(ZONES[i].accent, 0.08); ctx.fillRect(x0, zy, mw, Math.max(0, zNext - zy));
   }
   // 현재 뷰포트 창
   const vy = top + mh * clamp(S.cam.y / H, 0, 1);
-  const vh = Math.max(5, mh * (S.viewH / H));
-  ctx.fillStyle = 'rgba(255,210,76,.22)'; ctx.fillRect(x0, vy, mw, Math.min(mh, vh));
+  const vh = Math.max(6, mh * (S.viewH / H));
+  ctx.fillStyle = 'rgba(255,210,76,.24)'; ctx.fillRect(x0, vy, mw, Math.min(mh, vh));
   ctx.restore();
   // 뷰포트 브래킷
-  ctx.strokeStyle = '#FFD24C'; ctx.lineWidth = 1.1;
+  ctx.strokeStyle = '#FFD24C'; ctx.lineWidth = 1.2;
   const y0b = Math.max(top, vy), y1b = Math.min(bot, vy + vh);
-  ctx.beginPath(); ctx.moveTo(x0 - 2.5, y0b); ctx.lineTo(x0, y0b); ctx.moveTo(x0 - 2.5, y1b); ctx.lineTo(x0, y1b); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x0 - 3, y0b); ctx.lineTo(x0, y0b); ctx.moveTo(x0 - 3, y1b); ctx.lineTo(x0, y1b); ctx.stroke();
   // 테두리
-  roundRectPath(ctx, x0, top, mw, mh, 4); ctx.lineWidth = 0.9; ctx.strokeStyle = 'rgba(140,190,255,.55)'; ctx.stroke();
+  roundRectPath(ctx, x0, top, mw, mh, 5); ctx.lineWidth = 1.0; ctx.strokeStyle = 'rgba(140,190,255,.6)'; ctx.shadowColor = '#4CC9FF'; ctx.shadowBlur = 4; ctx.stroke(); ctx.shadowBlur = 0;
   // 생존 공 점
   const cx = x0 + mw / 2;
   for (const [pid, p] of S.dispBalls) {
@@ -1999,11 +2137,13 @@ function drawMinimap(ctx, now, tau) {
     const by = top + mh * clamp(p.y / H, 0, 1);
     const c = colorOf(pl);
     if (pid === S.myId) {
-      ctx.beginPath(); ctx.arc(cx, by, 4.1, 0, 7); ctx.fillStyle = '#FFD24C'; ctx.shadowColor = '#FFD24C'; ctx.shadowBlur = 5; ctx.fill(); ctx.shadowBlur = 0;
-      ctx.beginPath(); ctx.arc(cx, by, 2.6, 0, 7); ctx.fillStyle = c.bg; ctx.fill();
+      const pul = 0.5 + 0.5 * Math.sin(tau * 6);
+      ctx.beginPath(); ctx.arc(cx, by, 5.0 + pul * 1.3, 0, 7); ctx.fillStyle = hexA('#FFD24C', 0.18 + 0.16 * pul); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, by, 4.3, 0, 7); ctx.fillStyle = '#FFD24C'; ctx.shadowColor = '#FFD24C'; ctx.shadowBlur = 6; ctx.fill(); ctx.shadowBlur = 0;
+      ctx.beginPath(); ctx.arc(cx, by, 2.8, 0, 7); ctx.fillStyle = c.bg; ctx.fill();
       ctx.lineWidth = 0.8; ctx.strokeStyle = '#0A0E18'; ctx.stroke();
     } else {
-      ctx.beginPath(); ctx.arc(cx, by, 2.7, 0, 7); ctx.fillStyle = c.bg; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, by, 2.9, 0, 7); ctx.fillStyle = c.bg; ctx.shadowColor = c.bg; ctx.shadowBlur = 3; ctx.fill(); ctx.shadowBlur = 0;
       ctx.lineWidth = 0.7; ctx.strokeStyle = 'rgba(8,12,22,.9)'; ctx.stroke();
     }
   }
@@ -2123,7 +2263,7 @@ function resetRoomState() {
   clearInterval(JOIN.rehello); JOIN.rehello = null;
   clearTimeout(HOST.cdTimer); HOST.cdTimer = null;
   clearTimeout(HOST.takeoverTimer); HOST.takeoverTimer = null;
-  S.room = null; S.creator = false;
+  S.room = null; S.creator = false; S.solo = false; S.soloResult = null;
   S.joined = false; S.joinPending = false; S.joinT0 = 0;
   S.isHost = false; S.hostId = null; S.term = 0;
   S.phase = 'lobby'; S.round = 0;
@@ -2139,9 +2279,16 @@ function resetRoomState() {
    SHARE / COPY
    ============================================================ */
 async function doShare() {
-  if (!S.room) return;
+  if (!S.room || S.solo) return;
   Sound.ensure();
   const link = shareLink(), text = shareText();
+  // 안드로이드 앱: 네이티브 공유 시트(카톡 선택 가능)
+  try {
+    if (window.PinballBridge && typeof window.PinballBridge.share === 'function') {
+      window.PinballBridge.share('핀볼 배틀', text, link);
+      return;
+    }
+  } catch (e) {}
   if (navigator.share) {
     try { await navigator.share({ title: '핀볼 배틀', text, url: link }); return; }
     catch (e) { if (e && e.name === 'AbortError') return; }
@@ -2155,6 +2302,13 @@ async function doCopy() {
 }
 async function copyShare(link, text) {
   const payload = text + '\n' + link;
+  // 안드로이드 앱: 네이티브 클립보드
+  try {
+    if (window.PinballBridge && typeof window.PinballBridge.copy === 'function') {
+      window.PinballBridge.copy(payload);
+      toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); return;
+    }
+  } catch (e) {}
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(payload);
@@ -2180,6 +2334,7 @@ $('copyModalClose').onclick = () => { copyModal.hidden = true; };
    ============================================================ */
 $('brandBtn').onclick = () => {
   if (S.screen === 'home') { if (S.sub === 'room') goHomePick(); return; }
+  if (S.solo) { if (confirm('1인 테스트를 끝내고 홈으로 나갈까요?')) leaveRoom(); return; }
   if (S.room) { if (confirm('방에서 나갈까요?')) leaveRoom(); }
   else { showScreen('home'); }
 };
@@ -2191,15 +2346,20 @@ $('homeCodeInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('
 $('homeCodeInput2').addEventListener('keydown', e => { if (e.key === 'Enter') $('homeCodeBtn2').click(); });
 $('homeBack').onclick = () => { Sound.pop(); goHomePick(); };
 $('makeRoomBtn').onclick = makeRoom;
+$('soloBtn').onclick = startSolo;
 $('joinShareBtn').onclick = doShare;
 $('joinCopyBtn').onclick = doCopy;
 $('lobbyShareBtn').onclick = doShare;
 $('lobbyCopyBtn').onclick = doCopy;
-$('resultShareBtn').onclick = doShare;
+$('resultShareBtn').onclick = () => {
+  if (S.solo) { Sound.pop(); leaveRoom(); return; }
+  doShare();
+};
 $('joinCancelBtn').onclick = () => { Sound.pop(); cancelJoin(); };
 $('rematchBtn').onclick = () => {
   Sound.ensure();
   if (S.phase !== 'result') return;
+  if (S.solo) { soloStartRound(); return; }
   if (S.isHost) hostRematch();
   else { netSend({ t: 'rematch', id: S.myId }); toast('한 판 더 요청을 보냈어요!'); vibrate(12); }
 };
@@ -2227,9 +2387,17 @@ function routeFromURL() {
   const r = String(raw || '').trim().toUpperCase();
   if (/^[A-Z]{4}$/.test(r)) { enterRoom(r, { asCreator: false, fromLoad: S.screen === 'home' && !S.room }); return; }
   if (raw) toast('방 코드가 올바르지 않아요 (영문 4글자)', 2800);
-  if (S.room) { leaveRoom(); return; }
+  if (S.room || S.solo) { leaveRoom(); return; }
   showScreen('home'); updateNetPill();
 }
+/* 안드로이드 뒤로 가기 → 홈으로 (네이티브에서 호출) */
+window.__pinballGoHome = function () {
+  try {
+    if (S.screen === 'home') { if (S.sub === 'room') goHomePick(); return; }
+    if (S.solo || S.room) leaveRoom();
+    else { showScreen('home'); goHomePick(); }
+  } catch (e) {}
+};
 
 /* ---------- init ---------- */
 renderGameList();
@@ -2244,7 +2412,8 @@ window.__cp = {
   debug: {
     state() {
       return {
-        screen: S.screen, room: S.room, myId: S.myId, name: S.myName, color: S.myColor,
+        screen: S.screen, room: S.room, solo: !!S.solo, myId: S.myId, name: S.myName, color: S.myColor,
+        soloResult: S.soloResult ? { survivedMs: Math.round(S.soloResult.survivedMs), out: !!S.soloResult.out } : null,
         isHost: S.isHost, hostId: S.hostId, term: S.term, phase: S.phase, round: S.round,
         joined: S.joined, joinPending: S.joinPending, cdActive: S.cdActive,
         players: S.players.map(p => ({ id: p.id, name: p.name, seat: p.seat, score: p.score, ready: !!p.ready, alive: !!p.alive, outOrder: p.outOrder || 0, inRound: !!p.inRound, left: !!p.left, host: p.id === S.hostId })),
