@@ -1,5 +1,5 @@
 /* ============================================================
-   핀볼 배틀 — app.js (v1.1.2)
+   핀볼 배틀 — app.js (v1.1.3)
    서버 없이 공개 MQTT-over-WSS 릴레이(mesh)로 방을 동기화한다.
    방장(방을 만든 사람)이 물리 시뮬레이션을 돌리고 16Hz 스냅샷을
    publish하면, 참가자들은 보간해서 그리고 자기 터치를 'hit'로 보낸다.
@@ -20,6 +20,8 @@
    - v1.1.2 (복불복 미니게임 통합): 쳐내기 힘 상향(톡 95·스와이프 2배·좌우/위 허용, 타격 상한 275·터치 반경 R+13),
      카톡 직접 공유(앱) + 다크 글래스 하단 공유 팝업 시트(웹/카톡 인앱), 방장 대기 안내,
      localStorage 방장 백업(2시간), ← 미니게임 홈 네비게이션
+   - v1.1.3: 쳐내기 힘 중간값 조정(톡 65·스와이프 ix ×1.38 / iy 40+×1.65·clamp ix ±135 / iy -45..205,
+     타격 상한 240·터치 반경 R+13 유지) — v1.1.1 약함과 v1.1.2 강함의 중간
    - 초장거리 맵 확장(100 x 720, 10개 플레이 구간 + OUT): 회전 풍차 1 → V 깔때기 +
      슬라이딩 바 → 중앙 분할 다이아몬드 웨지(좌우 갈림길) + 소형 풍차 2 → 지그재그 램프 3단 +
      부스트 패드 → 십자(4날) 회전 풍차 → 역회전 대형 풍차 2개 + 슬라이딩 바 2·3 →
@@ -30,9 +32,9 @@
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.1.2';
+const VERSION = '1.1.3';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/';
-const W = 100, H = 720, R = 5.4, G = 90, MAXSP = 205, HIT_MAXSP = 275;
+const W = 100, H = 720, R = 5.4, G = 90, MAXSP = 205, HIT_MAXSP = 240;
 const ROUND_MS = 150000, CD_GO = 3000, CD_TOTAL = 3600, SNAP_MS = 62;
 const MAX_PLAYERS = 8;
 const MIN_VIEW_H = 150;      // 추적 카메라에서 데스크톱·가로 화면이 과도하게 확대되지 않도록 하는 최소 보이는 세로(월드 단위)
@@ -1094,15 +1096,15 @@ function outBall(ball, now) {
   onRosterChanged();
 }
 function applyHitToBall(byId, ball, ix, iy) {
-  ix = clamp(+ix || 0, -185, 185);
-  iy = clamp(+iy || 0, -90, 260);
+  ix = clamp(+ix || 0, -135, 135);
+  iy = clamp(+iy || 0, -45, 205);
   S.lastHit = { by: byId, pid: ball.pid, ix: r1(ix), iy: r1(iy), t: performance.now() };
   ball.vx += ix; ball.vy += iy;
-  ball.hitBoostUntil = performance.now() + 1200; // 타격 직후 1.2초간 최대 275까지 시원하게
+  ball.hitBoostUntil = performance.now() + 1200; // 타격 직후 1.2초간 최대 240까지 시원하게
   const sp = Math.hypot(ball.vx, ball.vy);
   if (sp > HIT_MAXSP) { ball.vx *= HIT_MAXSP / sp; ball.vy *= HIT_MAXSP / sp; }
   ball.lastTouchBy = byId;
-  const power = Math.min(1, Math.hypot(ix, iy) / 230);
+  const power = Math.min(1, Math.hypot(ix, iy) / 190);
   fxBroadcast({ k: 'hit', x: r1(ball.x), y: r1(ball.y), by: byId, target: ball.pid, p: r1(power) }, false);
   if (power > 0.85) shakeScreen(performance.now(), 1.3, 130);
 }
@@ -1524,14 +1526,14 @@ function nearestBallAt(x, y, maxD) {
 }
 function computeImpulse(dx, dy, dtMs) {
   const len = Math.hypot(dx, dy);
-  if (len < 3) return { ix: 0, iy: 95, power: 0.45 }; // 짧게 톡 — 시원하게
+  if (len < 3) return { ix: 0, iy: 65, power: 0.35 }; // 짧게 톡 — 중간 세기
   const dt = Math.max(0.03, dtMs / 1000);
   const speed = len / dt;
   const factor = clamp(0.75 + speed / 700, 0.8, 1.35);
-  let ix = dx * 2.0 * factor;
-  let iy = 55 + dy * 2.2 * factor;
-  ix = clamp(ix, -185, 185); iy = clamp(iy, -90, 260);
-  return { ix, iy, power: Math.min(1, Math.hypot(ix, iy) / 230) };
+  let ix = dx * 1.38 * factor;
+  let iy = 40 + dy * 1.65 * factor;
+  ix = clamp(ix, -135, 135); iy = clamp(iy, -45, 205);
+  return { ix, iy, power: Math.min(1, Math.hypot(ix, iy) / 190) };
 }
 function fireHit(targetPid, tx, ty, imp) {
   if (!canIHit() || !targetPid) return;
