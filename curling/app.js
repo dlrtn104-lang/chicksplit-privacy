@@ -14,12 +14,14 @@
    - 3판 2선승. 1판은 '순서 뽑기' 무작위, 2판부터는 지난 판 꼴찌가 투척 순서를
      직접 정한다(▲▼ 편집 → 확정).
    - 방장 자동 레디, 링크로 이름만 넣고 입장, 혼자 테스트(봇 2개) 지원.
+   - v1.0.1 (복불복 미니게임 통합): 카톡 직접 공유(앱) + 다크 글래스 하단 공유 팝업 시트(웹/카톡 인앱),
+     방장 대기 안내, localStorage 방장 백업(2시간), ← 미니게임 홈 네비게이션
    ============================================================ */
 (() => {
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/curling/';
 const TOPIC_BASE = 'capcurl/v1/';
 
@@ -159,8 +161,9 @@ function toast(msg, ms) {
 }
 function vibrate(ms) {
   try {
-    if (window.CapCurlingBridge && typeof window.CapCurlingBridge.vibrate === 'function') {
-      window.CapCurlingBridge.vibrate(typeof ms === 'number' ? String(ms) : JSON.stringify(ms));
+    const BR = bridge();
+    if (BR && typeof BR.vibrate === 'function') {
+      BR.vibrate(typeof ms === 'number' ? String(ms) : JSON.stringify(ms));
       return;
     }
     if (navigator.vibrate) navigator.vibrate(ms);
@@ -171,13 +174,39 @@ function findP(id) { for (const p of S.players) if (p.id === id) return p; retur
 function meP() { return findP(S.myId); }
 function colorOf(p) { return COLORS[(((p && p.color) | 0) % COLORS.length + COLORS.length) % COLORS.length]; }
 function codeTilesHTML(code) { return Array.from(code || '').map(ch => `<span class="code-tile">${esc(ch)}</span>`).join(''); }
-function isNativeApp() { return !!window.CapCurlingBridge || location.hostname === 'appassets.androidplatform.net'; }
+function isNativeApp() { return !!(window.LuckyBridge || window.CapCurlingBridge) || location.hostname === 'appassets.androidplatform.net'; }
 function shareLink() {
   const base = isNativeApp() ? PUBLIC_URL : (location.origin + location.pathname);
   return base + '?room=' + (S.room || '');
 }
 function shareText() {
   return `🥌 병뚜껑 컬링 같이 하자!\n손가락으로 병뚜껑을 튕겨 하우스 한가운데로 — 뒤에서 날려 쳐낼 수도 있어요\n방 코드: ${S.room}`;
+}
+
+/* ---------- bridge / host flag (localStorage 2시간 백업) ---------- */
+function bridge() { return window.LuckyBridge || window.CapCurlingBridge || null; }
+const HOST_FLAG_TTL = 2 * 60 * 60 * 1000;
+function saveHostFlag(room) {
+  try { sessionStorage.setItem('capcurl.host.' + room, '1'); } catch (e) {}
+  try { localStorage.setItem('capcurl.host.' + room, JSON.stringify({ room, ts: Date.now() })); } catch (e) {}
+}
+function readHostFlag(room) {
+  try { if (sessionStorage.getItem('capcurl.host.' + room) === '1') return true; } catch (e) {}
+  try {
+    const raw = localStorage.getItem('capcurl.host.' + room);
+    if (raw) {
+      let obj = null;
+      try { obj = JSON.parse(raw); } catch (e) { obj = raw === '1' ? { room, ts: Date.now() } : null; }
+      if (obj && obj.room === room && Date.now() - (+obj.ts || 0) < HOST_FLAG_TTL) return true;
+      localStorage.removeItem('capcurl.host.' + room);
+    }
+  } catch (e) {}
+  return false;
+}
+function clearHostFlag(room) {
+  if (!room) return;
+  try { sessionStorage.removeItem('capcurl.host.' + room); } catch (e) {}
+  try { localStorage.removeItem('capcurl.host.' + room); } catch (e) {}
 }
 function activePlayers() { return S.players.filter(p => !p.left && p.inM !== false); }
 function capOf(pid) { for (const c of S.caps) if (c.pid === pid) return c; return null; }
@@ -242,7 +271,7 @@ document.addEventListener('pointerdown', () => Sound.ensure(), { passive: true }
    ============================================================ */
 function showScreen(name) {
   S.screen = name;
-  try { if (window.CapCurlingBridge && typeof window.CapCurlingBridge.setScreen === 'function') window.CapCurlingBridge.setScreen(name); } catch (e) {}
+  try { const BR = bridge(); if (BR && typeof BR.setScreen === 'function') BR.setScreen(name); } catch (e) {}
   scrHome.hidden = name !== 'home';
   scrJoin.hidden = name !== 'join';
   scrLobby.hidden = name !== 'lobby';
@@ -700,6 +729,7 @@ function renderJoin() {
   renderColorRow();
   joinErr.hidden = true; showJoinStatus(false);
   joinBtn.disabled = false; joinCancelBtn.hidden = true;
+  const jh = $('joinHostHint'); if (jh) jh.hidden = !S.creator;
 }
 function startJoin() {
   S.joinPending = true; joinBtn.disabled = true; joinErr.hidden = true;
@@ -753,8 +783,8 @@ function enterRoom(room, opts) {
   room = String(room || '').toUpperCase();
   S.room = room;
   let creator = !!opts.asCreator;
-  if (opts.asCreator) { try { sessionStorage.setItem('capcurl.host.' + room, '1'); } catch (e) {} }
-  else { try { creator = sessionStorage.getItem('capcurl.host.' + room) === '1'; } catch (e) {} }
+  if (opts.asCreator) saveHostFlag(room);
+  else creator = readHostFlag(room);
   S.creator = creator;
   S.myName = normalizeName((S.profile && S.profile.name) || '');
   S.myColor = ((((S.profile && S.profile.color) | 0) % COLORS.length) + COLORS.length) % COLORS.length;
@@ -767,6 +797,7 @@ function enterRoom(room, opts) {
 }
 function leaveRoom() {
   const token = NET.token;
+  clearHostFlag(S.room);
   try {
     if (S.joined || S.joinPending) {
       netSend({ t: 'bye', id: S.myId });
@@ -816,6 +847,7 @@ function renderLobby() {
     </div>`;
   }).join('') || '<div class="lobby-hint">참가자를 기다리는 중…</div>';
   lobbyGameBanner.hidden = S.phase === 'lobby';
+  const lh = $('lobbyHostHint'); if (lh) lh.hidden = !S.isHost;
   renderLobbyActions();
 }
 function renderLobbyActions() {
@@ -2201,35 +2233,29 @@ async function doShare() {
   Sound.ensure();
   const link = shareLink(), text = shareText();
   try {
-    if (window.CapCurlingBridge && typeof window.CapCurlingBridge.share === 'function') {
-      window.CapCurlingBridge.share('병뚜껑 컬링', text, link);
+    const BR = bridge();
+    if (BR && typeof BR.share === 'function') {
+      BR.share('복불복 미니게임 · 병뚜껑 컬링', text, link);
       return;
     }
   } catch (e) {}
-  if (navigator.share) {
-    try { await navigator.share({ title: '병뚜껑 컬링', text, url: link }); return; }
-    catch (e) { if (e && e.name === 'AbortError') return; }
-  }
-  await copyShare(link, text);
+  const ok = await copyPayload(text + '\n' + link);
+  openShareSheet(link, text, ok);
 }
 async function doCopy() {
   if (!S.room) return;
   Sound.ensure();
-  await copyShare(shareLink(), shareText());
+  const ok = await copyPayload(shareText() + '\n' + shareLink());
+  if (ok) { toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); }
+  else showCopyModal(shareText() + '\n' + shareLink());
 }
-async function copyShare(link, text) {
-  const payload = text + '\n' + link;
+async function copyPayload(payload) {
   try {
-    if (window.CapCurlingBridge && typeof window.CapCurlingBridge.copy === 'function') {
-      window.CapCurlingBridge.copy(payload);
-      toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); return;
-    }
+    const BR = bridge();
+    if (BR && typeof BR.copy === 'function') { BR.copy(payload); return true; }
   } catch (e) {}
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(payload);
-      toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); return;
-    }
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(payload); return true; }
   } catch (e) {}
   try {
     const ta = document.createElement('textarea');
@@ -2238,16 +2264,62 @@ async function copyShare(link, text) {
     document.body.appendChild(ta); ta.focus(); ta.select(); try { ta.setSelectionRange(0, payload.length); } catch (e) {}
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
-    if (ok) { toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); return; }
+    if (ok) return true;
   } catch (e) {}
+  return false;
+}
+function showCopyModal(payload) {
   copyModalText.value = payload; copyModal.hidden = false;
   try { copyModalText.focus(); copyModalText.select(); } catch (e) {}
+}
+/* ---------- 하단 공유 팝업 시트 ---------- */
+const shareSheet = $('shareSheet'), shareSheetBadge = $('shareSheetBadge'), shareSheetCode = $('shareSheetCode');
+const shareSheetLink = $('shareSheetLink'), shareSheetOther = $('shareSheetOther');
+let shareSheetData = null, shareSheetTimer = null;
+function openShareSheet(link, text, copied) {
+  shareSheetData = { link, text };
+  if (shareSheetBadge) {
+    shareSheetBadge.textContent = copied ? '링크 복사 완료! ✓' : '복사가 안 됐어요 — 길게 눌러 복사하세요';
+    shareSheetBadge.classList.toggle('warn', !copied);
+  }
+  if (shareSheetCode) { shareSheetCode.textContent = S.room || ''; shareSheetCode.hidden = !S.room; }
+  if (shareSheetLink) shareSheetLink.textContent = link;
+  if (shareSheetOther) shareSheetOther.hidden = !(navigator.share && typeof navigator.share === 'function');
+  if (!shareSheet) return;
+  shareSheet.hidden = false;
+  clearTimeout(shareSheetTimer);
+  requestAnimationFrame(() => shareSheet.classList.add('open'));
+  vibrate(12);
+}
+function closeShareSheet() {
+  if (!shareSheet || shareSheet.hidden) return;
+  shareSheet.classList.remove('open');
+  shareSheetTimer = setTimeout(() => { shareSheet.hidden = true; }, 180);
+}
+if (shareSheet) {
+  $('shareSheetBackdrop').onclick = closeShareSheet;
+  $('shareSheetClose').onclick = closeShareSheet;
+  $('shareSheetRecopy').onclick = async () => {
+    if (!shareSheetData) return;
+    const ok = await copyPayload(shareSheetData.text + '\n' + shareSheetData.link);
+    shareSheetBadge.textContent = ok ? '링크 복사 완료! ✓' : '복사가 안 됐어요 — 길게 눌러 복사하세요';
+    shareSheetBadge.classList.toggle('warn', !ok);
+    if (ok) { Sound.pop(); vibrate(12); }
+  };
+  shareSheetOther.onclick = async () => {
+    if (!shareSheetData) return;
+    try {
+      await navigator.share({ title: '복불복 미니게임 · 병뚜껑 컬링', text: shareSheetData.text, url: shareSheetData.link });
+      closeShareSheet();
+    } catch (e) {}
+  };
 }
 $('copyModalClose').onclick = () => { copyModal.hidden = true; };
 
 /* ============================================================
    EVENT WIRING
    ============================================================ */
+$('hubBtn').onclick = (e) => { e.preventDefault(); Sound.pop(); location.href = isNativeApp() ? '../index.html' : '../games/'; };
 $('brandBtn').onclick = () => {
   if (S.screen === 'home') { if (S.sub === 'room') goHomePick(); return; }
   if (S.solo) { if (confirm('혼자 테스트를 끝내고 홈으로 나갈까요?')) leaveRoom(); return; }

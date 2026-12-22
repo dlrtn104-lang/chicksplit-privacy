@@ -1,5 +1,5 @@
 /* ============================================================
-   핀볼 배틀 — app.js (v1.1.1)
+   핀볼 배틀 — app.js (v1.1.2)
    서버 없이 공개 MQTT-over-WSS 릴레이(mesh)로 방을 동기화한다.
    방장(방을 만든 사람)이 물리 시뮬레이션을 돌리고 16Hz 스냅샷을
    publish하면, 참가자들은 보간해서 그리고 자기 터치를 'hit'로 보낸다.
@@ -17,6 +17,9 @@
    - 방장 시작 UX: 방장 입장 시 자동 레디, 2명 이상이면 방장 제외 친구 전원 레디로 시작 ▶ 활성화,
      레디 안 한 친구가 있으면 「OO 등 n명 레디 대기」 표시
    - 안드로이드 앱 브리지 window.PinballBridge: vibrate / share / copy / setScreen
+   - v1.1.2 (복불복 미니게임 통합): 쳐내기 힘 상향(톡 95·스와이프 2배·좌우/위 허용, 타격 상한 275·터치 반경 R+13),
+     카톡 직접 공유(앱) + 다크 글래스 하단 공유 팝업 시트(웹/카톡 인앱), 방장 대기 안내,
+     localStorage 방장 백업(2시간), ← 미니게임 홈 네비게이션
    - 초장거리 맵 확장(100 x 720, 10개 플레이 구간 + OUT): 회전 풍차 1 → V 깔때기 +
      슬라이딩 바 → 중앙 분할 다이아몬드 웨지(좌우 갈림길) + 소형 풍차 2 → 지그재그 램프 3단 +
      부스트 패드 → 십자(4날) 회전 풍차 → 역회전 대형 풍차 2개 + 슬라이딩 바 2·3 →
@@ -27,9 +30,9 @@
 'use strict';
 
 /* ---------- constants ---------- */
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 const PUBLIC_URL = 'https://dlrtn104-lang.github.io/chicksplit-privacy/pinball/';
-const W = 100, H = 720, R = 5.4, G = 90, MAXSP = 205;
+const W = 100, H = 720, R = 5.4, G = 90, MAXSP = 205, HIT_MAXSP = 275;
 const ROUND_MS = 150000, CD_GO = 3000, CD_TOTAL = 3600, SNAP_MS = 62;
 const MAX_PLAYERS = 8;
 const MIN_VIEW_H = 150;      // 추적 카메라에서 데스크톱·가로 화면이 과도하게 확대되지 않도록 하는 최소 보이는 세로(월드 단위)
@@ -281,8 +284,9 @@ function toast(msg, ms) {
 function vibrate(ms) {
   try {
     // 안드로이드 앱: 네이티브 Vibrator/VibrationEffect 로 묵직하게
-    if (window.PinballBridge && typeof window.PinballBridge.vibrate === 'function') {
-      window.PinballBridge.vibrate(typeof ms === 'number' ? String(ms) : JSON.stringify(ms));
+    const BR = bridge();
+    if (BR && typeof BR.vibrate === 'function') {
+      BR.vibrate(typeof ms === 'number' ? String(ms) : JSON.stringify(ms));
       return;
     }
     if (navigator.vibrate) navigator.vibrate(ms);
@@ -293,7 +297,7 @@ function findP(id) { for (const p of S.players) if (p.id === id) return p; retur
 function meP() { return findP(S.myId); }
 function colorOf(p) { return COLORS[((p && p.color) | 0) % COLORS.length]; }
 function codeTilesHTML(code) { return Array.from(code || '').map(ch => `<span class="code-tile">${esc(ch)}</span>`).join(''); }
-function isNativeApp() { return !!window.PinballBridge || location.hostname === 'appassets.androidplatform.net'; }
+function isNativeApp() { return !!(window.LuckyBridge || window.PinballBridge) || location.hostname === 'appassets.androidplatform.net'; }
 function shareLink() {
   // 앱에서는 로컬 번들이라 주소가 appassets.androidplatform.net → 공개 웹 링크로 공유한다
   const base = isNativeApp() ? PUBLIC_URL : (location.origin + location.pathname);
@@ -301,6 +305,32 @@ function shareLink() {
 }
 function shareText() {
   return `🔮 핀볼 배틀 같이 하자!\n손가락으로 공을 아래로 쳐내는 멀티 핀볼 배틀\n방 코드: ${S.room}`;
+}
+
+/* ---------- bridge / host flag (localStorage 2시간 백업) ---------- */
+function bridge() { return window.LuckyBridge || window.PinballBridge || null; }
+const HOST_FLAG_TTL = 2 * 60 * 60 * 1000;
+function saveHostFlag(room) {
+  try { sessionStorage.setItem('chickpin.host.' + room, '1'); } catch (e) {}
+  try { localStorage.setItem('chickpin.host.' + room, JSON.stringify({ room, ts: Date.now() })); } catch (e) {}
+}
+function readHostFlag(room) {
+  try { if (sessionStorage.getItem('chickpin.host.' + room) === '1') return true; } catch (e) {}
+  try {
+    const raw = localStorage.getItem('chickpin.host.' + room);
+    if (raw) {
+      let obj = null;
+      try { obj = JSON.parse(raw); } catch (e) { obj = raw === '1' ? { room, ts: Date.now() } : null; }
+      if (obj && obj.room === room && Date.now() - (+obj.ts || 0) < HOST_FLAG_TTL) return true;
+      localStorage.removeItem('chickpin.host.' + room);
+    }
+  } catch (e) {}
+  return false;
+}
+function clearHostFlag(room) {
+  if (!room) return;
+  try { sessionStorage.removeItem('chickpin.host.' + room); } catch (e) {}
+  try { localStorage.removeItem('chickpin.host.' + room); } catch (e) {}
 }
 
 /* ---------- sound (WebAudio, first gesture unlock) ---------- */
@@ -349,7 +379,7 @@ document.addEventListener('pointerdown', () => Sound.ensure(), { passive: true }
    ============================================================ */
 function showScreen(name) {
   S.screen = name;
-  try { if (window.PinballBridge && typeof window.PinballBridge.setScreen === 'function') window.PinballBridge.setScreen(name); } catch (e) {}
+  try { const BR = bridge(); if (BR && typeof BR.setScreen === 'function') BR.setScreen(name); } catch (e) {}
   scrHome.hidden = name !== 'home';
   scrJoin.hidden = name !== 'join';
   scrLobby.hidden = name !== 'lobby';
@@ -516,6 +546,7 @@ function renderJoin() {
   renderColorRow();
   joinErr.hidden = true; showJoinStatus(false);
   joinBtn.disabled = false; joinCancelBtn.hidden = true;
+  const jh = $('joinHostHint'); if (jh) jh.hidden = !S.creator;
 }
 function startJoin() {
   S.joinPending = true; joinBtn.disabled = true; joinErr.hidden = true;
@@ -569,8 +600,8 @@ function enterRoom(room, opts) {
   room = String(room || '').toUpperCase();
   S.room = room;
   let creator = !!opts.asCreator;
-  if (opts.asCreator) { try { sessionStorage.setItem('chickpin.host.' + room, '1'); } catch (e) {} }
-  else { try { creator = sessionStorage.getItem('chickpin.host.' + room) === '1'; } catch (e) {} }
+  if (opts.asCreator) saveHostFlag(room);
+  else creator = readHostFlag(room);
   S.creator = creator;
   S.myName = normalizeName((S.profile && S.profile.name) || '');
   S.myColor = ((S.profile && S.profile.color) | 0) % COLORS.length;
@@ -583,6 +614,7 @@ function enterRoom(room, opts) {
 }
 function leaveRoom() {
   const token = NET.token;
+  clearHostFlag(S.room);
   try {
     if (S.joined || S.joinPending) {
       netSend({ t: 'bye', id: S.myId });
@@ -624,6 +656,7 @@ function renderLobby() {
     </div>`;
   }).join('') || '<div class="lobby-hint">참가자를 기다리는 중…</div>';
   lobbyGameBanner.hidden = S.phase === 'lobby';
+  const lh = $('lobbyHostHint'); if (lh) lh.hidden = !S.isHost;
   renderLobbyActions();
 }
 function renderLobbyActions() {
@@ -1061,14 +1094,15 @@ function outBall(ball, now) {
   onRosterChanged();
 }
 function applyHitToBall(byId, ball, ix, iy) {
-  ix = clamp(+ix || 0, -95, 95);
-  iy = clamp(+iy || 0, 14, 165);
+  ix = clamp(+ix || 0, -185, 185);
+  iy = clamp(+iy || 0, -90, 260);
   S.lastHit = { by: byId, pid: ball.pid, ix: r1(ix), iy: r1(iy), t: performance.now() };
   ball.vx += ix; ball.vy += iy;
+  ball.hitBoostUntil = performance.now() + 1200; // 타격 직후 1.2초간 최대 275까지 시원하게
   const sp = Math.hypot(ball.vx, ball.vy);
-  if (sp > MAXSP) { ball.vx *= MAXSP / sp; ball.vy *= MAXSP / sp; }
+  if (sp > HIT_MAXSP) { ball.vx *= HIT_MAXSP / sp; ball.vy *= HIT_MAXSP / sp; }
   ball.lastTouchBy = byId;
-  const power = Math.min(1, Math.hypot(ix, iy) / 145);
+  const power = Math.min(1, Math.hypot(ix, iy) / 230);
   fxBroadcast({ k: 'hit', x: r1(ball.x), y: r1(ball.y), by: byId, target: ball.pid, p: r1(power) }, false);
   if (power > 0.85) shakeScreen(performance.now(), 1.3, 130);
 }
@@ -1203,7 +1237,8 @@ function stepPhysics(dt, now, tau) {
     for (let i = balls.length - 1; i >= 0; i--) {
       const b = balls[i];
       const sp = Math.hypot(b.vx, b.vy);
-      if (sp > MAXSP) { b.vx *= MAXSP / sp; b.vy *= MAXSP / sp; }
+      const cap = (b.hitBoostUntil && now < b.hitBoostUntil) ? HIT_MAXSP : MAXSP;
+      if (sp > cap) { b.vx *= cap / sp; b.vy *= cap / sp; }
       if (b.y > H + 1) outBall(b, now);
     }
   }
@@ -1489,14 +1524,14 @@ function nearestBallAt(x, y, maxD) {
 }
 function computeImpulse(dx, dy, dtMs) {
   const len = Math.hypot(dx, dy);
-  if (len < 3) return { ix: 0, iy: 36, power: 0.26 }; // 짧게 톡
+  if (len < 3) return { ix: 0, iy: 95, power: 0.45 }; // 짧게 톡 — 시원하게
   const dt = Math.max(0.03, dtMs / 1000);
   const speed = len / dt;
   const factor = clamp(0.75 + speed / 700, 0.8, 1.35);
-  let ix = dx * 0.78 * factor;
-  let iy = 24 + Math.max(0, dy) * 1.12 * factor + Math.min(0, dy) * 0.15;
-  ix = clamp(ix, -85, 85); iy = clamp(iy, 18, 150);
-  return { ix, iy, power: Math.min(1, Math.hypot(ix, iy) / 140) };
+  let ix = dx * 2.0 * factor;
+  let iy = 55 + dy * 2.2 * factor;
+  ix = clamp(ix, -185, 185); iy = clamp(iy, -90, 260);
+  return { ix, iy, power: Math.min(1, Math.hypot(ix, iy) / 230) };
 }
 function fireHit(targetPid, tx, ty, imp) {
   if (!canIHit() || !targetPid) return;
@@ -1527,7 +1562,7 @@ cv.addEventListener('pointerdown', e => {
   gest = { id: e.pointerId, x0: p.x, y0: p.y, px: p.x, py: p.y, cx0: e.clientX, cy0: e.clientY, t0: performance.now(), ball: null };
   try { cv.setPointerCapture(e.pointerId); } catch (err) {}
   S.fx.push({ k: 'ring', x: p.x, y: p.y, t0: performance.now(), dur: 300, col: '#4CC9FF' });
-  if (canIHit()) gest.ball = nearestBallAt(p.x, p.y, R + 9.5);
+  if (canIHit()) gest.ball = nearestBallAt(p.x, p.y, R + 13);
 }, { passive: false });
 cv.addEventListener('pointermove', e => {
   if (!gest || e.pointerId !== gest.id) return;
@@ -1543,7 +1578,7 @@ function endGesture(e, cancelled) {
   const dx = (e.clientX - g.cx0) / lay.scale;
   const dy = (e.clientY - g.cy0) / lay.scale;
   if (!canIHit()) return;
-  let target = g.ball || nearestBallAt(g.x0, g.y0, R + 9.5);
+  let target = g.ball || nearestBallAt(g.x0, g.y0, R + 13);
   if (!target) return;
   const imp = computeImpulse(dx, dy, performance.now() - g.t0);
   fireHit(target, g.x0, g.y0, imp);
@@ -2282,38 +2317,33 @@ async function doShare() {
   if (!S.room || S.solo) return;
   Sound.ensure();
   const link = shareLink(), text = shareText();
-  // 안드로이드 앱: 네이티브 공유 시트(카톡 선택 가능)
+  // 안드로이드 앱: 네이티브 카톡 직접 공유(카톡 미설치 시 기본 공유 시트)
   try {
-    if (window.PinballBridge && typeof window.PinballBridge.share === 'function') {
-      window.PinballBridge.share('핀볼 배틀', text, link);
+    const BR = bridge();
+    if (BR && typeof BR.share === 'function') {
+      BR.share('복불복 미니게임 · 핀볼 배틀', text, link);
       return;
     }
   } catch (e) {}
-  if (navigator.share) {
-    try { await navigator.share({ title: '핀볼 배틀', text, url: link }); return; }
-    catch (e) { if (e && e.name === 'AbortError') return; }
-  }
-  await copyShare(link, text);
+  // 웹/카톡 인앱 브라우저: 링크 복사 후 다크 글래스 하단 공유 팝업 시트
+  const ok = await copyPayload(text + '\n' + link);
+  openShareSheet(link, text, ok);
 }
 async function doCopy() {
   if (!S.room) return;
   Sound.ensure();
-  await copyShare(shareLink(), shareText());
+  const ok = await copyPayload(shareText() + '\n' + shareLink());
+  if (ok) { toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); }
+  else showCopyModal(shareText() + '\n' + shareLink());
 }
-async function copyShare(link, text) {
-  const payload = text + '\n' + link;
-  // 안드로이드 앱: 네이티브 클립보드
+async function copyPayload(payload) {
+  // 안드로이드 앱: 네이티브 클립보드 (토스트 없음 — 시트가 열릴 때 겹침 방지)
   try {
-    if (window.PinballBridge && typeof window.PinballBridge.copy === 'function') {
-      window.PinballBridge.copy(payload);
-      toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); return;
-    }
+    const BR = bridge();
+    if (BR && typeof BR.copy === 'function') { BR.copy(payload); return true; }
   } catch (e) {}
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(payload);
-      toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); return;
-    }
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(payload); return true; }
   } catch (e) {}
   try {
     const ta = document.createElement('textarea');
@@ -2322,16 +2352,62 @@ async function copyShare(link, text) {
     document.body.appendChild(ta); ta.focus(); ta.select(); try { ta.setSelectionRange(0, payload.length); } catch (e) {}
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
-    if (ok) { toast('링크가 복사됐어요! 카톡에 붙여넣기 하세요 💬'); Sound.pop(); vibrate(12); return; }
+    if (ok) return true;
   } catch (e) {}
+  return false;
+}
+function showCopyModal(payload) {
   copyModalText.value = payload; copyModal.hidden = false;
   try { copyModalText.focus(); copyModalText.select(); } catch (e) {}
+}
+/* ---------- 하단 공유 팝업 시트 ---------- */
+const shareSheet = $('shareSheet'), shareSheetBadge = $('shareSheetBadge'), shareSheetCode = $('shareSheetCode');
+const shareSheetLink = $('shareSheetLink'), shareSheetOther = $('shareSheetOther');
+let shareSheetData = null, shareSheetTimer = null;
+function openShareSheet(link, text, copied) {
+  shareSheetData = { link, text };
+  if (shareSheetBadge) {
+    shareSheetBadge.textContent = copied ? '링크 복사 완료! ✓' : '복사가 안 됐어요 — 길게 눌러 복사하세요';
+    shareSheetBadge.classList.toggle('warn', !copied);
+  }
+  if (shareSheetCode) { shareSheetCode.textContent = S.room || ''; shareSheetCode.hidden = !S.room; }
+  if (shareSheetLink) shareSheetLink.textContent = link;
+  if (shareSheetOther) shareSheetOther.hidden = !(navigator.share && typeof navigator.share === 'function');
+  if (!shareSheet) return;
+  shareSheet.hidden = false;
+  clearTimeout(shareSheetTimer);
+  requestAnimationFrame(() => shareSheet.classList.add('open'));
+  vibrate(12);
+}
+function closeShareSheet() {
+  if (!shareSheet || shareSheet.hidden) return;
+  shareSheet.classList.remove('open');
+  shareSheetTimer = setTimeout(() => { shareSheet.hidden = true; }, 180);
+}
+if (shareSheet) {
+  $('shareSheetBackdrop').onclick = closeShareSheet;
+  $('shareSheetClose').onclick = closeShareSheet;
+  $('shareSheetRecopy').onclick = async () => {
+    if (!shareSheetData) return;
+    const ok = await copyPayload(shareSheetData.text + '\n' + shareSheetData.link);
+    shareSheetBadge.textContent = ok ? '링크 복사 완료! ✓' : '복사가 안 됐어요 — 길게 눌러 복사하세요';
+    shareSheetBadge.classList.toggle('warn', !ok);
+    if (ok) { Sound.pop(); vibrate(12); }
+  };
+  shareSheetOther.onclick = async () => {
+    if (!shareSheetData) return;
+    try {
+      await navigator.share({ title: '복불복 미니게임 · 핀볼 배틀', text: shareSheetData.text, url: shareSheetData.link });
+      closeShareSheet();
+    } catch (e) {}
+  };
 }
 $('copyModalClose').onclick = () => { copyModal.hidden = true; };
 
 /* ============================================================
    EVENT WIRING
    ============================================================ */
+$('hubBtn').onclick = (e) => { e.preventDefault(); Sound.pop(); location.href = isNativeApp() ? '../index.html' : '../games/'; };
 $('brandBtn').onclick = () => {
   if (S.screen === 'home') { if (S.sub === 'room') goHomePick(); return; }
   if (S.solo) { if (confirm('1인 테스트를 끝내고 홈으로 나갈까요?')) leaveRoom(); return; }

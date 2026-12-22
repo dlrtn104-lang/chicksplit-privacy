@@ -404,3 +404,64 @@ ul{list-style:none;}
   .game-list{max-width:520px; margin-left:auto; margin-right:auto;}
   .code-box{max-width:520px; margin-left:auto; margin-right:auto;}
 }
+
+/* ===== 복불복 미니게임 허브 네비게이션 ===== */
+.top-left{display:flex; align-items:center; gap:6px; min-width:0;}
+.hub-btn{
+  flex:0 0 auto; display:inline-flex; align-items:center; height:28px; padding:0 9px;
+  border-radius:999px; border:1px solid var(--line2); background:rgba(16,22,38,.85);
+  color:var(--ink2); font-size:11px; font-weight:800; letter-spacing:-.1px; text-decoration:none;
+  white-space:nowrap;
+}
+.hub-btn:active{background:rgba(76,201,255,.18);}
+
+/* ===== 방장 대기 안내 ===== */
+.host-wait-hint{
+  margin-top:9px; padding:7px 10px; border-radius:10px;
+  background:rgba(255,210,76,.08); border:1px solid rgba(255,210,76,.35);
+  color:#FFE38F; font-size:11.5px; font-weight:800; text-align:center; letter-spacing:-.1px;
+  word-break:keep-all;
+}
+
+/* ===== 하단 공유 팝업 시트 (다크 글래스) ===== */
+.sheet{position:fixed; inset:0; z-index:120; display:flex; align-items:flex-end; justify-content:center;}
+.sheet-backdrop{position:absolute; inset:0; background:rgba(3,6,12,.62); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px);}
+.sheet-panel{
+  position:relative; width:100%; max-width:520px; margin:0 8px calc(8px + var(--safe-b));
+  padding:10px 16px 18px; border-radius:24px 24px 20px 20px;
+  background:linear-gradient(180deg, rgba(26,36,60,.96) 0%, rgba(13,19,34,.97) 100%);
+  border:1px solid rgba(120,170,235,.28);
+  box-shadow:0 -12px 40px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.04) inset;
+  backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px);
+  transform:translateY(104%); transition:transform .22s cubic-bezier(.2,.9,.25,1.15);
+  max-height:86dvh; overflow-y:auto;
+}
+.sheet.open .sheet-panel{transform:translateY(0);}
+.sheet-grip{width:40px; height:4px; border-radius:99px; background:rgba(160,185,230,.35); margin:0 auto 12px;}
+.sheet-badge{
+  display:block; width:fit-content; margin:0 auto 10px; padding:6px 14px; border-radius:999px;
+  background:rgba(62,230,176,.14); border:1px solid rgba(62,230,176,.5); color:#8FF5D8;
+  font-size:13px; font-weight:900; letter-spacing:.1px;
+}
+.sheet-badge.warn{background:rgba(255,94,108,.14); border-color:rgba(255,94,108,.5); color:#FFB3BA;}
+.sheet-code{
+  width:fit-content; margin:0 auto 8px; padding:4px 14px; border-radius:12px;
+  font-size:26px; font-weight:900; letter-spacing:8px; color:#FFE38F;
+  background:rgba(255,210,76,.10); border:1px solid rgba(255,210,76,.35);
+}
+.sheet-link{
+  padding:10px 12px; border-radius:12px; background:#0A1122; border:1px solid var(--line2);
+  color:#9AD9FF; font-size:12px; font-weight:800; text-align:center; word-break:break-all;
+  user-select:text; -webkit-user-select:text;
+}
+.sheet-guide{margin:10px 2px 0; text-align:center; font-size:13px; font-weight:800; color:var(--ink);}
+.sheet-warn{
+  margin:8px 2px 12px; padding:8px 10px; border-radius:12px; text-align:center;
+  background:rgba(255,210,76,.09); border:1px solid rgba(255,210,76,.35);
+  color:#FFE38F; font-size:12px; font-weight:900; word-break:keep-all;
+}
+.sheet-btns{display:flex; flex-direction:column; gap:8px; align-items:stretch;}
+.sheet-btns .btn-sm{align-self:center;}
+@media (max-height: 560px) and (orientation: landscape){
+  .sheet-panel{max-width:640px; padding:8px 14px 12px;}
+}

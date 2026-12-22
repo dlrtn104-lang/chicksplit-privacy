@@ -11,23 +11,26 @@
 <meta property="og:site_name" content="병뚜껑 컬링">
 <meta property="og:title" content="병뚜껑 컬링 — 같이 하자!">
 <meta property="og:description" content="손가락으로 병뚜껑을 튕겨 가운데 하우스로! 먼저 던진 병뚜껑은 그대로 남아 뒤에서 날려 쳐낼 수 있어요. 판 밖으로 떨어지면 탈락! 1판은 순서 뽑기, 2판부터는 꼴찌가 순서를 정하고 3판 2선승 (2~8명)">
-<meta property="og:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/curling/og.png">
+<meta property="og:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/curling/og.png?v=2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://dlrtn104-lang.github.io/chicksplit-privacy/curling/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="병뚜껑 컬링 — 같이 하자!">
 <meta name="twitter:description" content="손가락으로 병뚜껑을 튕겨 가운데 하우스로! 먼저 던진 병뚜껑은 그대로 남아 뒤에서 날려 쳐낼 수 있어요. 판 밖으로 떨어지면 탈락! 1판은 순서 뽑기, 2판부터는 꼴찌가 순서를 정하고 3판 2선승 (2~8명)">
-<meta name="twitter:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/curling/og.png">
+<meta name="twitter:image" content="https://dlrtn104-lang.github.io/chicksplit-privacy/curling/og.png?v=2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230B0F1A'/%3E%3Ccircle cx='50' cy='50' r='40' fill='%23C9D4EA'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23FFD24C'/%3E%3Ccircle cx='50' cy='50' r='18' fill='none' stroke='%23FF5E6C' stroke-width='5'/%3E%3Ccircle cx='42' cy='42' r='7' fill='%23FFF6C9'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <header id="topbar">
-    <button id="brandBtn" class="brand" type="button" aria-label="병뚜껑 컬링 홈으로">
-      <span class="brand-ico"><i></i></span><span class="brand-txt">병뚜껑 컬링</span>
-    </button>
+    <div class="top-left">
+      <a id="hubBtn" class="hub-btn" href="../games/" aria-label="복불복 미니게임 홈으로">← 미니게임 홈</a>
+      <button id="brandBtn" class="brand" type="button" aria-label="병뚜껑 컬링 홈으로">
+        <span class="brand-ico"><i></i></span><span class="brand-txt">병뚜껑 컬링</span>
+      </button>
+    </div>
     <div class="top-right">
       <span id="netPill" class="net-pill off"><i></i><span id="netPillTxt">연결 중</span></span>
       <span id="roomPill" class="room-pill" hidden></span>
@@ -84,6 +87,7 @@
           <button class="btn btn-yellow" id="joinShareBtn" type="button">💬 카톡으로 링크 뿌리기</button>
           <button class="btn btn-ghost btn-sm" id="joinCopyBtn" type="button">🔗 링크 복사</button>
         </div>
+        <div class="host-wait-hint" id="joinHostHint" hidden>방장은 이 화면에서 대기 · 링크는 친구만 클릭하세요</div>
       </div>
       <form class="login card" id="loginForm" autocomplete="off">
         <div class="login-title" id="loginTitle">내 이름으로 입장하기</div>
@@ -108,6 +112,7 @@
           <button class="btn btn-yellow" id="lobbyShareBtn" type="button">💬 카톡으로 링크 뿌리기</button>
           <button class="btn btn-ghost btn-sm" id="lobbyCopyBtn" type="button">🔗 링크 복사</button>
         </div>
+        <div class="host-wait-hint" id="lobbyHostHint" hidden>방장은 이 화면에서 대기 · 링크는 친구만 클릭하세요</div>
       </div>
       <div class="rules card">
         <div class="rules-title">이렇게 놀아요</div>
@@ -169,6 +174,22 @@
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<div id="shareSheet" class="sheet" hidden>
+  <div class="sheet-backdrop" id="shareSheetBackdrop"></div>
+  <div class="sheet-panel" role="dialog" aria-modal="true" aria-label="링크 공유">
+    <div class="sheet-grip"></div>
+    <div class="sheet-badge" id="shareSheetBadge">링크 복사 완료! ✓</div>
+    <div class="sheet-code" id="shareSheetCode" hidden></div>
+    <div class="sheet-link" id="shareSheetLink"></div>
+    <div class="sheet-guide">카톡 채팅방에 붙여넣기 해서 친구를 부르세요</div>
+    <div class="sheet-warn">⚠️ 방장은 이 화면에서 대기! 링크는 친구만 누르세요</div>
+    <div class="sheet-btns">
+      <button class="btn btn-yellow" id="shareSheetRecopy" type="button">다시 복사</button>
+      <button class="btn btn-ghost" id="shareSheetOther" type="button" hidden>다른 앱으로 공유</button>
+      <button class="btn btn-ghost btn-sm" id="shareSheetClose" type="button">닫기</button>
+    </div>
+  </div>
+</div>
 <div id="copyModal" class="modal" hidden>
   <div class="modal-card card">
     <div class="modal-title">링크 복사하기</div>
