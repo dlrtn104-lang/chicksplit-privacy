@@ -192,7 +192,7 @@ const S = {
   fx: [], snaps: [], dispBalls: new Map(),
   trails: new Map(), prevBalls: new Map(), bumperFlash: new Map(),
   lay: null, dpr: 1, viewH: 170,
-  cam: { y: 0, mode: loadCamMode(), init: false }, camPhase: '',
+  cam: { y: 0, mode: loadCamMode(), init: false, frozen: false }, camPhase: '',
   lastTau: 0,
   cdActive: false, cdStart: 0, cdShown: -1,
   shake: null, resultKey: '',
@@ -320,7 +320,7 @@ function renderCamToggle() {
 function setCamMode(mode, silent) {
   if (!CAM_MODES.includes(mode)) mode = 'me';
   if (S.cam.mode === mode) return;
-  S.cam.mode = mode;
+  S.cam.mode = mode; S.cam.frozen = false;
   try { localStorage.setItem('chickpin.cam', mode); } catch (e) {}
   renderCamToggle();
   if (S.screen === 'game') resizeGame();
@@ -1462,6 +1462,7 @@ function updateCamera(dt, now) {
   if (!S.lay) return;
   const viewH = S.viewH;
   const maxCam = Math.max(0, H - viewH);
+  if (S.cam.frozen) { S.cam.y = clamp(S.cam.y, 0, maxCam); return; }
   if (S.phase === 'countdown') {
     if (S.camPhase !== 'countdown') { S.cam.y = 0; S.cam.init = true; }
     S.camPhase = 'countdown';
@@ -1873,8 +1874,10 @@ function drawFxList(ctx, now) {
   if (!S.fx.length) return;
   const keep = [];
   for (const f of S.fx) {
-    const t = (now - f.t0) / f.dur;
-    if (t >= 1 || t < 0) continue;
+    // rAF 타임스탬프가 같은 프레임의 performance.now()보다 살짝 이를 수 있으므로 음수는 0으로 보정
+    let t = (now - f.t0) / f.dur;
+    if (t < 0) t = 0;
+    if (t >= 1) continue;
     keep.push(f);
     ctx.save();
     if (f.k === 'ring') {
@@ -2125,7 +2128,7 @@ function resetRoomState() {
   S.isHost = false; S.hostId = null; S.term = 0;
   S.phase = 'lobby'; S.round = 0;
   S.players = []; S.rank = [];
-  clearViewFx(); S.camPhase = '';
+  clearViewFx(); S.camPhase = ''; S.cam.frozen = false;
   S.cdActive = false; countdown.hidden = true; resultOverlay.hidden = true;
   S.resultKey = ''; S.lastSeen = {}; S.timeLeft = ROUND_MS;
   HOST.sim = null; HOST.startedAt = 0; HOST.lastSimTick = 0; HOST.finishAt = 0; HOST.outN = 0; HOST.snapSeq = 0; HOST.lastStateBeat = 0;
@@ -2264,6 +2267,7 @@ window.__cp = {
       return { x: rect.left + lay.ox + x * lay.scale, y: rect.top + lay.oy + (y - S.cam.y) * lay.scale };
     },
     setCamMode(m) { setCamMode(m, true); return S.cam.mode; },
+    freezeCam(y) { S.cam.frozen = (y != null); if (y != null) S.cam.y = y; return S.cam.mode; },
     forceOut(pid, byId) {
       if (!S.isHost || !HOST.sim) return false;
       const b = HOST.sim.balls.find(x => x.pid === pid); if (!b) return false;
