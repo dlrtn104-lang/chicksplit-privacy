@@ -1,0 +1,122 @@
+[
+  {
+    "name": "코끼리",
+    "file": "coloring/animal-elephant.svg",
+    "src": "https://openclipart.org/detail/214373/elephant-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "사자",
+    "file": "coloring/animal-lion.svg",
+    "src": "https://openclipart.org/detail/215187/lion-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "기린",
+    "file": "coloring/animal-giraffe.svg",
+    "src": "https://openclipart.org/detail/214355/giraffe-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "원숭이",
+    "file": "coloring/animal-monkey.svg",
+    "src": "https://openclipart.org/detail/214364/monkey-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "호랑이",
+    "file": "coloring/animal-tiger.svg",
+    "src": "https://openclipart.org/detail/219757/tiger-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "개구리",
+    "file": "coloring/animal-frog.svg",
+    "src": "https://openclipart.org/detail/214690/frog-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "오리",
+    "file": "coloring/animal-duck.svg",
+    "src": "https://openclipart.org/detail/248172/duck-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "토끼",
+    "file": "coloring/animal-rabbit.svg",
+    "src": "https://openclipart.org/detail/350812/simple-rabbit-optimized-outline",
+    "license": "CC0"
+  },
+  {
+    "name": "나비",
+    "file": "coloring/animal-butterfly.svg",
+    "src": "https://openclipart.org/detail/352670/simple-butterfly-outline",
+    "license": "CC0"
+  },
+  {
+    "name": "문어",
+    "file": "coloring/sea-octopus.svg",
+    "src": "https://openclipart.org/detail/245072/baby-octopus-coloring-page",
+    "license": "CC0"
+  },
+  {
+    "name": "바다거북",
+    "file": "coloring/sea-turtle.svg",
+    "src": "https://openclipart.org/detail/74233/green-sea-turtle-line-art",
+    "license": "CC0"
+  },
+  {
+    "name": "물고기",
+    "file": "coloring/sea-fish.svg",
+    "src": "https://openclipart.org/detail/214577/fish-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "자동차",
+    "file": "coloring/vehicle-car.svg",
+    "src": "https://openclipart.org/detail/215974/car-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "로켓",
+    "file": "coloring/vehicle-rocket.svg",
+    "src": "https://openclipart.org/detail/215753/rocket-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "배",
+    "file": "coloring/vehicle-ship.svg",
+    "src": "https://openclipart.org/detail/214498/ship-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "자전거",
+    "file": "coloring/vehicle-bicycle.svg",
+    "src": "https://openclipart.org/detail/313287/bicycle-line-art",
+    "license": "CC0"
+  },
+  {
+    "name": "사과",
+    "file": "coloring/fruit-apple.svg",
+    "src": "https://openclipart.org/detail/214116/apple-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "체리",
+    "file": "coloring/fruit-cherries.svg",
+    "src": "https://openclipart.org/detail/214675/cherries-lineart",
+    "license": "CC0"
+  },
+  {
+    "name": "튤립",
+    "file": "coloring/flower-tulip.svg",
+    "src": "https://openclipart.org/detail/275815/tulip-line-art",
+    "license": "CC0"
+  },
+  {
+    "name": "데이지",
+    "file": "coloring/flower-daisy.svg",
+    "src": "https://openclipart.org/detail/354269/lutz-daisy-1-outline",
+    "license": "CC0"
+  }
+]
